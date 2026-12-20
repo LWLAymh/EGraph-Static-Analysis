@@ -28,7 +28,7 @@ Each `JointValue` holds a sign bit set, possible heap references, nullability an
 
 ### 2. Discover equalities
 
-[This implementation](../src/main/java/pku/IntEGraph.java) uses a single graph per analysis. `intern` indexes each operator and its canonical child classes. `union` merges classes and favors constant representatives. After a merge, `rebuild` rescans nodes, repairs keys and merges equivalent parents until no more merges occur.
+[This implementation](../src/main/java/pku/IntEGraph.java) uses a shared graph for the worklist. Annotation verifiers build separate graphs so that a hypothesis cannot change the worklist's equivalence classes. `intern` indexes each operator and its canonical child classes. `union` merges classes and favors constant representatives. After a merge, `rebuild` rescans nodes, repairs keys and merges equivalent parents until no more merges occur.
 
 | Pattern | Example | Mechanism |
 | --- | --- | --- |
@@ -45,6 +45,12 @@ A polynomial maps a sorted list of factors to an integer coefficient. Both facto
 On the true edge of `a == 2`, the current binding can temporarily refer to the constant 2. `narrowedFrom` retains the incoming expression as an additional proof. `JointValue.join` unions possible signs and references but retains only expressions justified on every incoming path. A branch fact never changes equality globally. See [AlgebraGuards](../experiments/a1/AlgebraGuards.java).
 
 If a loop loses the expression for `x`, a single instruction reading `x` twice still reads the same value. A temporary placeholder allows `x-x` to fold to zero. Only a constant can escape this use of the placeholder.
+
+### 4. Verify optional annotations
+
+[Loop invariants](loops.md) are checked on entry and on backedges. After verification, the worklist can bind related values on the normal exit or partition loop states by a finite counter. A break can leave the loop before a relation has been restored, so its state bypasses the normal exit binding.
+
+[Function contracts](contracts.md) refer to parameter values at method entry. The verifier uses a callee's return equality only after checking the actual arguments against its preconditions. It records proof dependencies and propagates a failed proof to its callers, including callers in the same recursive cycle. At analysis time, `call_joint` waits for a normal exit and transfers heap effects before using a verified equality for the return value. The verifier establishes partial correctness only.
 
 ## Limits
 

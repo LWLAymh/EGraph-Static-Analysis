@@ -37,6 +37,14 @@ The switch controls the whole extension, including constant folding and branch r
 
 These examples deliberately exercise the implemented rules. Each program has an adjacent `.out` file with the expected answer or acceptable bounds. They are reported separately from the public benchmarks.
 
+## Incremental annotation experiments
+
+The [loop experiment](loops.md) keeps the e-graph enabled in both runs and compares the effect of optional annotations. Its 2 additional public improvements and 7 focused improvements are reported separately from the tables above.
+
+The [contract experiment](contracts.md) verified 12 declarations across 5 public programs. The public answers stayed the same. On the [focused contract examples](../experiments/contracts/a2), 4 of 6 queries narrowed. The other 2 check how the analyzer handles calls inside and outside a precondition.
+
+With both verifiers enabled, the analyzer checked 6 loop annotations and 12 function contracts. Relative to the plain e-graph it narrowed only queries 2 and 3 of `a3-LoopAllocation`, both from `{1,2}` to `{2}`. Comparing the combined answers against the original solver with the e-graph disabled gives **22 narrower queries, 236 unchanged and 0 regressions**. Both scored 150/150.
+
 ## Reproduce
 
 After [building the analyzer](../README.md#measure-precision), run these commands from the repository root.
@@ -44,6 +52,9 @@ After [building the analyzer](../README.md#measure-precision), run these command
 ```sh
 python tools/compare.py --report results/public.json
 python tools/compare.py --extra --report results/extra.json
+python tools/compare.py --loops verify --contracts --jobs 4 --report results/combined-public.json
 ```
+
+Compare `public.json` → `before` against `combined-public.json` → `after` for the full extension. The combined report alone measures the incremental effect of annotations on the e-graph.
 
 Each report contains a `summary` and paired `before` and `after` dictionaries keyed by program. Each program records its score and raw answers by query ID. Use `--jobs 1` for serial execution on machines with limited memory.

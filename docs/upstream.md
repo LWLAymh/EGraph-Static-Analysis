@@ -5,7 +5,7 @@ The analysis was developed against the [software analysis course distribution](h
 ## What the build does
 
 1. Export the pinned `handout/` tree from the supplied local Git repository, or fetch that commit from GitHub when no local source is supplied.
-2. In the ignored `build/handout/` copy, switch the `CourseAnalysis` entry point from `TrivialSolver` to `MySolver` and copy the two Java implementation files.
+2. In the ignored `build/handout/` copy, switch the `CourseAnalysis` entry point from `TrivialSolver` to `MySolver` and copy the Java analyzer, shared expression parser, loop verifier and function contract verifier.
 3. Run the distribution's Gradle wrapper and its `fatJar` task. The comparison tool imports the course scripts from that same copy.
 
 The first successful export is reused. To change the framework revision, review the entry point, JAR name and script interfaces before updating `REVISION` in [build.py](../tools/build.py). Move the generated `build/handout` directory aside before rebuilding. Only use trusted Git sources and build dependencies.
