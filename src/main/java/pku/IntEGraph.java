@@ -1,5 +1,7 @@
 package pku;
 
+import java.math.BigInteger;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.StringJoiner;
@@ -8,8 +10,8 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Lab A 的整数等式图。每次 solve 建一张图，图中只合并普遍成立的等式。
- * 分支里临时成立的等式由 MySolver 的局部绑定表示，不能在这里 union。
+ * Lab A 的整数等式图。主分析的循环出口使用独立的新符号，分支条件用局部绑定表示。
+ * 契约验证使用独立的证明图。只在证明图及其分支副本中合并局部假设。
  * 参考 egg 第 3、4 节。小图直接扫描全部父节点重建，不需要维护反向索引。
  */
 final class IntEGraph {
@@ -20,11 +22,35 @@ final class IntEGraph {
     // 达到预算时仍可复用已有项，新表达式退回原来的符号域。
     private static final int MAX_NODES = 1024;
 
+    private record Limits(int nodes, int rounds, int matches) {
+        Limits {
+            if (nodes < 0 || nodes > MAX_NODES / 2 || rounds < 1 || matches < 1) {
+                throw new IllegalArgumentException("invalid saturation limits");
+            }
+        }
+    }
+
+    private final Limits limits;
+    private final Saturation saturation;
+
+    IntEGraph() {
+        this(Boolean.parseBoolean(System.getProperty("pku.polynomial", "false")),
+                new Limits(Integer.getInteger("pku.saturation.nodes", 384),
+                        Integer.getInteger("pku.saturation.rounds", 8),
+                        Integer.getInteger("pku.saturation.matches", 100000)));
+    }
+
+    private IntEGraph(boolean polynomial, Limits limits) {
+        this.limits = limits;
+        this.saturation = polynomial ? null : new Saturation();
+    }
+
     /** 稳定句柄。合并只改变代表元，旧状态仍可用原句柄查询。 */
     static final class Id {
         private final int serial;
         private Id parent = this;
         private Polynomial form;
+        private boolean loopSymbol;
         private final Integer literal;
         private final List<Node> members = new ArrayList<>();
 
@@ -33,13 +59,17 @@ final class IntEGraph {
             this.literal = literal;
         }
 
-        Id root() {
+        private Id root() {
             Id x = this;
             while (x.parent != x) {
                 x.parent = x.parent.parent;
                 x = x.parent;
             }
             return x;
+        }
+
+        boolean dependsOnLoop() {
+            return root().loopSymbol;
         }
 
         Integer constant() {
@@ -82,6 +112,23 @@ final class IntEGraph {
             other.terms.forEach((key, value) ->
                     collect(out, key, subtract ? -value : value));
             return out.size() <= MAX_TERMS ? new Polynomial(out) : null;
+        }
+
+        Polynomial scale(int factor) {
+            if (factor == 1) return this;
+            var out = new HashMap<List<Integer>, Integer>();
+            terms.forEach((term, coefficient) -> collect(out, term, coefficient * factor));
+            return new Polynomial(out);
+        }
+
+        Polynomial timesTerm(List<Integer> factors, int coefficient) {
+            if (factors.isEmpty()) return scale(coefficient);
+            return multiply(new Polynomial(Map.of(factors, coefficient)));
+        }
+
+        Integer constantValue() {
+            if (terms.isEmpty()) return 0;
+            return terms.size() == 1 ? terms.get(List.of()) : null;
         }
 
         Polynomial multiply(Polynomial other) {
@@ -136,6 +183,12 @@ final class IntEGraph {
         return id;
     }
 
+    Id loopSymbol(String name) {
+        Id id = fresh(name);
+        id.loopSymbol = true;
+        return id;
+    }
+
     // Read-only diagnostics. Do not intern a subtraction or consume graph budget
     // while explaining an unsuccessful proof.
     private Polynomial snapshot(Id id) {
@@ -165,18 +218,42 @@ final class IntEGraph {
         return out.toString();
     }
 
+    // 纯模式的诊断也只读取 E-node，限制展开深度以处理有环的等价类。
+    private String expression(Id id, int depth) {
+        Id root = id.root();
+        if (root.literal != null) return root.literal.toString();
+        String name = symbolNames.get(root.serial);
+        if (name != null) return name;
+        if (depth > 0) {
+            for (Node n : root.members) {
+                if (same(root, n.left) || same(root, n.right)) continue;
+                String op = switch (n.op) {
+                    case ADD -> "+";
+                    case SUB -> "-";
+                    case MUL -> "*";
+                    case DIV -> "/";
+                    case REM -> "%";
+                };
+                return "(" + expression(n.left, depth - 1) + " " + op + " "
+                        + expression(n.right, depth - 1) + ")";
+            }
+        }
+        return "e#" + root.serial;
+    }
+
     String describe(Id id) {
-        return render(snapshot(id));
+        return saturation == null ? render(snapshot(id)) : expression(id, 6);
     }
 
     String explainEquality(Id left, Id right) {
+        if (saturation != null) return describe(left) + " == " + describe(right);
         Polynomial a = snapshot(left);
         Polynomial b = snapshot(right);
         String goal = render(a) + " == " + render(b);
         if (left.constant() != null && right.constant() != null) return goal;
         Polynomial difference = a.add(b, true);
         if (difference == null) return goal + " | reduction budget exceeded";
-        String reduced = "0 == " + render(difference);
+        String reduced = "0 == " + render(reduce(difference));
         return goal.equals(reduced) ? goal : goal + " | reduced [" + reduced + "]";
     }
 
@@ -213,12 +290,202 @@ final class IntEGraph {
             case DIV, REM -> null;
         };
         if (polynomial == null) return null;
-        if (polynomial.terms.isEmpty()) return literal(0);
-        if (polynomial.terms.size() == 1 && polynomial.terms.containsKey(List.of())) {
-            return literal(polynomial.terms.get(List.of()));
-        }
+        polynomial = reduce(polynomial);
+        Integer constant = polynomial.constantValue();
+        if (constant != null) return literal(constant);
         owner.form = polynomial;
         return equivalents.putIfAbsent(polynomial, owner);
+    }
+
+    // 每条规则保存一个已知为零的多项式。其主项按总次数、符号编号排序，
+    // 乘上同一个单项式后次序不变。所有系数运算都遵守 Java int 语义。
+    private record PolynomialRule(Polynomial difference, List<Integer> pivot, int shift) {
+        private static final BigInteger WORD = BigInteger.ONE.shiftLeft(Integer.SIZE);
+
+        private static int compareTerms(List<Integer> a, List<Integer> b) {
+            int order = Integer.compare(a.size(), b.size());
+            for (int i = 0; order == 0 && i < a.size(); i++) {
+                order = Integer.compare(a.get(i), b.get(i));
+            }
+            return order;
+        }
+
+        static PolynomialRule of(Polynomial diff) {
+            var pivot = diff.terms.keySet().stream().max(PolynomialRule::compareTerms).orElseThrow();
+            int coefficient = diff.terms.get(pivot);
+            // 模 2^32 下只有奇数可逆。把主系数写成 2^shift * odd，只消去 odd。
+            // 例如 3*x == 3*y 可推出 x == y，6*x == 6*y 只能约到 2*x == 2*y。
+            int shift = Integer.numberOfTrailingZeros(coefficient);
+            int odd = coefficient >> shift;
+            int unit = BigInteger.valueOf(odd).modInverse(WORD).intValue();
+            return new PolynomialRule(diff.scale(unit), pivot, shift);
+        }
+
+        // 因子列表已排序，匹配时保留重数。空列表表示恰好匹配。
+        private List<Integer> remainingFactors(List<Integer> term) {
+            if (term.size() == pivot.size()) return term.equals(pivot) ? List.of() : null;
+            var rest = new ArrayList<Integer>(term.size() - pivot.size());
+            int i = 0;
+            for (int factor : term) {
+                if (i < pivot.size() && factor == pivot.get(i)) i++;
+                else rest.add(factor);
+            }
+            return i == pivot.size() ? List.copyOf(rest) : null;
+        }
+
+        Polynomial reduce(Polynomial p) {
+            var terms = new ArrayList<>(p.terms.keySet());
+            terms.sort((a, b) -> compareTerms(b, a));
+            for (var term : terms) {
+                if (term.size() < pivot.size()) break;
+                // 减去整倍数，余下主项系数的低 shift 位。即使系数为负或 MIN_VALUE 也成立。
+                int times = p.terms.get(term) >> shift;
+                if (times == 0) continue;
+                var rest = remainingFactors(term);
+                if (rest == null) continue;
+                var multiple = difference.timesTerm(rest, times);
+                if (multiple == null) continue;
+                var reduced = p.add(multiple, true);
+                if (reduced != null) return reduced;
+            }
+            return p;
+        }
+
+        // 两条规则可同时改写同一个单项式时，两种结果必然相等。
+        // 例如 z*(x*y-a) - y*(x*z-b) == 0。无须先在程序中看到 x*y*z。
+        Polynomial overlap(PolynomialRule other) {
+            var leftOnly = new ArrayList<Integer>();
+            var rightOnly = new ArrayList<>(other.pivot);
+            for (Integer atom : pivot) {
+                if (!rightOnly.remove(atom)) leftOnly.add(atom);
+            }
+            if (leftOnly.size() == pivot.size() ||
+                    pivot.size() + rightOnly.size() > Polynomial.MAX_DEGREE) return null;
+            int commonShift = Math.max(shift, other.shift);
+            var left = difference.timesTerm(rightOnly, 1 << (commonShift - shift));
+            var right = other.difference.timesTerm(leftOnly, 1 << (commonShift - other.shift));
+            return left == null || right == null ? null : left.add(right, true);
+        }
+    }
+
+    private static final int MAX_RULES = 64;
+    private static final int MAX_PAIRS = 256;
+    private static final int MAX_REDUCTIONS = 32;
+    private final List<PolynomialRule> rules = new ArrayList<>();
+    private int pairsLeft = MAX_PAIRS;
+
+    private Polynomial reduce(Polynomial p) {
+        int remaining = MAX_REDUCTIONS;
+        while (!rules.isEmpty()) {
+            Polynomial before = p;
+            for (PolynomialRule rule : rules) {
+                Polynomial next = rule.reduce(p);
+                if (next != p && --remaining == 0) return next;
+                p = next;
+            }
+            if (p == before) break;
+        }
+        return p;
+    }
+
+    // 保留每条可证明的差式，派生式也能与旧规则继续组合。预算耗尽时停止
+    // 增加规则，已有规则仍然有效，不能把尚未证明的目标当作已证明。
+    private void learn(Polynomial difference) {
+        var pending = new ArrayDeque<Polynomial>();
+        pending.add(difference);
+        while (!pending.isEmpty() && rules.size() < MAX_RULES) {
+            var diff = reduce(pending.remove());
+            if (diff.terms.isEmpty()) continue;
+            if (diff.constantValue() != null) {
+                throw new IllegalArgumentException("inconsistent equality 0 == " + render(diff));
+            }
+            var next = PolynomialRule.of(diff);
+            if (rules.contains(next)) continue;
+            // 若主项系数是偶数，乘以 2^(32-shift) 后主项消失，余式仍等于零。
+            if (next.shift != 0) {
+                pending.add(next.difference.scale(1 << (Integer.SIZE - next.shift)));
+            }
+            for (var previous : rules) {
+                if (pairsLeft == 0) break;
+                pairsLeft--;
+                var consequence = next.overlap(previous);
+                if (consequence != null && !consequence.terms.isEmpty()) pending.add(consequence);
+            }
+            rules.add(next);
+        }
+    }
+
+    // 新规则也适用于早已创建的项。重建多项式索引并合并相同键，
+    // 再由 rebuild 把这些合并传播到普通 E-node 的父节点。
+    private void reindexPolynomials() {
+        var index = new HashMap<Polynomial, Id>();
+        for (var entry : equivalents.entrySet()) {
+            var key = reduce(entry.getKey());
+            Id id = entry.getValue();
+            Integer constant = key.constantValue();
+            Id other = constant == null ? index.putIfAbsent(key, id) : literal(constant);
+            if (other != null) union(id, other);
+        }
+        equivalents.clear();
+        equivalents.putAll(index);
+    }
+
+    // 契约假设只在独立证明图中成立。循环出口只允许使用独立的新符号。
+    void assumeEqual(Id left, Id right) {
+        if (same(left, right)) return;
+        if (saturation != null) {
+            union(left, right);
+            rebuild();
+            saturation.run();
+            return;
+        }
+        var diff = form(left).add(form(right), true);
+        int previous = rules.size();
+        if (diff != null) learn(diff);
+        union(left, right);
+        if (rules.size() != previous) reindexPolynomials();
+        rebuild();
+    }
+
+    // 仅在分支引入新的等式时复制图。旧句柄映射到副本的代表元，
+    // 因而某条边的 union 和 rebuild 不会改变兄弟路径上的局部变量或入口快照。
+    final class Fork {
+        final IntEGraph graph = new IntEGraph(saturation == null, limits);
+        private final Map<Id, Id> copies = new HashMap<>();
+
+        Fork() {
+            graph.nextId = nextId;
+            copies.put(inputLength, graph.inputLength);
+            copies.put(placeholder, graph.placeholder);
+            if (saturation == null) {
+                graph.rules.addAll(rules);
+                graph.pairsLeft = pairsLeft;
+                equivalents.forEach((p, id) -> graph.equivalents.put(p, copy(id)));
+            } else {
+                graph.saturation.generated = saturation.generated;
+                graph.saturation.matches = saturation.matches;
+                graph.saturation.stopped = saturation.stopped;
+                graph.saturation.reported = saturation.reported;
+            }
+            graph.symbolNames.putAll(symbolNames);
+            literals.forEach((n, id) -> graph.literals.put(n, copy(id)));
+            for (Entry e : entries) {
+                Node n = new Node(e.node.op, copy(e.node.left), copy(e.node.right)).canonical();
+                Id owner = copy(e.owner);
+                owner.members.add(n);
+                graph.entries.add(new Entry(n, owner));
+                graph.memo.put(n, owner);
+            }
+        }
+
+        Id copy(Id id) {
+            return copies.computeIfAbsent(id.root(), root -> {
+                Id clone = new Id(root.serial, root.literal);
+                clone.loopSymbol = root.loopSymbol;
+                clone.form = root.form; // 不可变多项式可以共享
+                return clone;
+            });
+        }
     }
 
     private boolean union(Id a, Id b) {
@@ -229,7 +496,7 @@ final class IntEGraph {
         }
         // 常量是这个 e-class 的分析结果。让常量做根，所有父项都能读到它。
         if (a.literal != null && b.literal != null) {
-            throw new IllegalStateException("Conflicting integer constants");
+            throw new IllegalArgumentException("conflicting integer constants");
         }
         if (b.literal != null || (a.literal == null && b.serial < a.serial)) {
             return union(b, a);
@@ -264,16 +531,170 @@ final class IntEGraph {
         if (entries.size() >= MAX_NODES) {
             return null;
         }
+        Id owner = insert(node);
+        Id target = rewrite(node);
+        if (target == null && saturation == null) target = normalize(node, owner);
+        if (target != null && union(owner, target)) rebuild();
+        if (saturation != null) saturation.run();
+        return owner.root();
+    }
+
+    private Id insert(Node node) {
         Id owner = new Id(nextId++, null);
+        owner.loopSymbol = node.left.dependsOnLoop() || node.right.dependsOnLoop();
         owner.members.add(node);
         entries.add(new Entry(node, owner));
         memo.put(node, owner);
-        Id target = rewrite(node);
-        if (target == null) target = normalize(node, owner);
-        if (target != null && union(owner, target)) {
-            rebuild();
+        return owner;
+    }
+
+    // 纯 E-graph 模式。每轮只匹配轮首已有的节点，先收集等式，再统一
+    // union 和 rebuild。这使匹配期间的成员列表稳定，也避免递归触发饱和。
+    private final class Saturation {
+        private record Equality(Id left, Id right) {}
+
+        private final List<Equality> pending = new ArrayList<>();
+        private int generated;
+        private int matches;
+        private boolean stopped;
+        private boolean reported;
+
+        private void limit(String reason, boolean stopGraph) {
+            stopped |= stopGraph;
+            if (!reported) {
+                System.out.println("SATURATION_LIMIT " + reason + " generated=" + generated
+                        + " matches=" + matches);
+                reported = true;
+            }
         }
-        return owner.root();
+
+        private boolean tick() {
+            if (stopped) return false;
+            if (matches >= limits.matches) {
+                limit("matches", true);
+                return false;
+            }
+            matches++;
+            return true;
+        }
+
+        // 先查已有项。专门限制重写产生的新节点，为之后的 IR 指令保留空间。
+        private Id make(Op op, Id a, Id b) {
+            if (a == null || b == null || stopped) return null;
+            Node node = new Node(op, a, b).canonical();
+            Id existing = memo.get(node);
+            if (existing != null) return existing.root();
+            if (generated >= limits.nodes || entries.size() >= MAX_NODES) {
+                limit("nodes", true);
+                return null;
+            }
+            generated++;
+            return insert(node);
+        }
+
+        private void equate(Id owner, Id value) {
+            if (value != null && !same(owner, value)) pending.add(new Equality(owner, value));
+        }
+
+        private boolean useful(Id owner, Node n) {
+            // 跳过 0+x、1*x 等已折叠到子节点的自环，避免无限插入恒等元。
+            return !same(owner, n.left) && !same(owner, n.right);
+        }
+
+        private void expand(Id owner, Op op, Id a, Id b) {
+            if (b.constant() != null) return;
+            for (Node child : b.members) {
+                if (!tick()) return;
+                if (!useful(b, child)) continue;
+                Id x = child.left.root(), y = child.right.root();
+                if (child.op == op) {
+                    // a op (x op y) = (a op x) op y = (a op y) op x
+                    equate(owner, make(op, make(op, a, x), y));
+                    equate(owner, make(op, make(op, a, y), x));
+                } else if (op == Op.MUL && (child.op == Op.ADD || child.op == Op.SUB)) {
+                    // a*(x ± y) = a*x ± a*y
+                    equate(owner, make(child.op, make(Op.MUL, a, x), make(Op.MUL, a, y)));
+                }
+            }
+        }
+
+        // x*y ± x*z = x*(y ± z)，匹配四种公共因子位置，绝不约去未知因子。
+        private void factor(Id owner, Op op, Id a, Id b) {
+            if (a.constant() != null || b.constant() != null) return;
+            for (Node u : a.members) {
+                if (!tick()) return;
+                if (u.op != Op.MUL || !useful(a, u)) continue;
+                for (Node v : b.members) {
+                    if (!tick()) return;
+                    if (v.op != Op.MUL || !useful(b, v)) continue;
+                    Id l = u.left.root(), r = u.right.root();
+                    Id x = v.left.root(), y = v.right.root();
+                    if (l == x) equate(owner, make(Op.MUL, l, make(op, r, y)));
+                    else if (l == y) equate(owner, make(Op.MUL, l, make(op, r, x)));
+                    else if (r == x) equate(owner, make(Op.MUL, r, make(op, l, y)));
+                    else if (r == y) equate(owner, make(Op.MUL, r, make(op, l, x)));
+                }
+            }
+        }
+
+        // -(x-y) = y-x，-(x+y) = (-x)+(-y)。即使 x-y 是某个类的
+        // 非代表表达式，也能通过成员列表匹配它，不需要对多项式做归一化。
+        private void negate(Id owner, Id arg) {
+            if (arg.constant() != null) return;
+            for (Node child : arg.members) {
+                if (!tick()) return;
+                if (!useful(arg, child)) continue;
+                Id x = child.left.root(), y = child.right.root();
+                if (child.op == Op.SUB) {
+                    equate(owner, make(Op.SUB, y, x));
+                } else if (child.op == Op.ADD) {
+                    equate(owner, make(Op.ADD, make(Op.SUB, literal(0), x),
+                            make(Op.SUB, literal(0), y)));
+                }
+            }
+        }
+
+        private void match(Entry entry) {
+            Id owner = entry.owner.root();
+            Node n = entry.node.canonical();
+            if (owner.constant() != null || !useful(owner, n)) return;
+            Id a = n.left, b = n.right;
+            if (n.op == Op.ADD || n.op == Op.MUL) {
+                expand(owner, n.op, a, b);
+                if (a != b) expand(owner, n.op, b, a);
+            }
+            if (n.op == Op.ADD || n.op == Op.SUB) factor(owner, n.op, a, b);
+            switch (n.op) {
+                case ADD -> {
+                    if (a == b) equate(owner, make(Op.MUL, literal(2), a));
+                }
+                case SUB -> {
+                    if (a == literal(0)) negate(owner, b);
+                    else equate(owner, make(Op.ADD, a, make(Op.SUB, literal(0), b)));
+                }
+                case MUL -> {
+                    if (a == literal(-1)) equate(owner, make(Op.SUB, literal(0), b));
+                    if (b == literal(-1)) equate(owner, make(Op.SUB, literal(0), a));
+                }
+                default -> { } // 除法和余数只使用原有的受保护规则
+            }
+        }
+
+        void run() {
+            if (stopped) return;
+            for (int round = 0; round < limits.rounds; round++) {
+                int size = entries.size();
+                for (int i = 0; i < size && tick(); i++) match(entries.get(i));
+                boolean changed = entries.size() != size;
+                for (var eq : pending) changed |= union(eq.left, eq.right);
+                pending.clear();
+                if (!changed) return;
+                rebuild();
+                if (stopped) return;
+            }
+            // 轮数限制只结束本次饱和。后续 IR 新项仍可在剩余总预算内参与匹配。
+            limit("rounds", false);
+        }
     }
 
     // 子类合并后，旧的两个父表达式可能变得相同，也可能出现新的常量或消去机会。

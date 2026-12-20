@@ -2,7 +2,6 @@ package a2;
 import benchmark.internal.Benchmark;
 
 public class DoubleRec {
-    //@ requires n >= 0
     //@ ensures result == 2 * n
     static int twice(int n) {
         if (n == 0) return 0;

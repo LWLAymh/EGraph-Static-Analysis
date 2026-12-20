@@ -1,7 +1,6 @@
 package pku;
 
 import pascal.taie.World;
-import pascal.taie.ir.exp.ConditionExp.Op;
 import pascal.taie.ir.exp.Var;
 import pascal.taie.language.classes.JMethod;
 import pascal.taie.language.type.IntType;
@@ -16,12 +15,32 @@ import java.util.regex.Pattern;
 
 /** Only an equality about a normal return, never a replacement for the callee's effects. */
 record FunctionContract(JMethod method, List<Requirement> requires, Expr result) {
-    record Requirement(Var parameter, Op op, int constant, String text) {}
-    private static final Pattern PRE = Pattern.compile(
-            "requires?\\s+([\\w$]+)\\s*(==|!=|<=|>=|<|>)\\s*(-?\\d+)");
+    record Requirement(Expr left, Expr right, String text) {
+        // 验证函数体时才允许假设前置等式。只对加减做可逆移项，
+        // 例如 a + 2 == 0 同时给出 a == -2。不能随意约去乘法因子。
+        void assume(IntEGraph graph, Function<Var, Id> read) {
+            Id a = left.eval(graph, read);
+            Id b = right.eval(graph, read);
+            graph.assumeEqual(a, b);
+            isolate(graph, left, b, read);
+            isolate(graph, right, a, read);
+        }
+
+        private static void isolate(IntEGraph graph, Expr expr, Id other, Function<Var, Id> read) {
+            while (expr instanceof Expr.BinaryExpr b && b.op() != IntEGraph.Op.MUL) {
+                var inverse = b.op() == IntEGraph.Op.ADD ? IntEGraph.Op.SUB : IntEGraph.Op.ADD;
+                other = graph.apply(inverse, other, b.right().eval(graph, read), false);
+                if (other == null) throw new IllegalArgumentException("expression budget exceeded");
+                expr = b.left();
+                graph.assumeEqual(expr.eval(graph, read), other);
+            }
+        }
+    }
+
+    private static final Pattern PRE = Pattern.compile("requires?\\s+(.+)");
     private static final Pattern POST = Pattern.compile("ensures?\\s+result\\s*==\\s*(.+)");
 
-    private static FunctionContract parse(JMethod method, List<String> lines) {
+    static FunctionContract parse(JMethod method, List<String> lines) {
         if (!method.isStatic() || method.isAbstract() || method.isNative()
                 || !(method.getReturnType() instanceof IntType)) {
             throw new IllegalArgumentException("expected static int method");
@@ -44,17 +63,12 @@ record FunctionContract(JMethod method, List<Requirement> requires, Expr result)
             var post = POST.matcher(line);
             if (line.length() > 256) throw new IllegalArgumentException("annotation too long");
             if (pre.matches()) {
-                Op op = switch (pre.group(2)) {
-                    case "==" -> Op.EQ;
-                    case "!=" -> Op.NE;
-                    case "<=" -> Op.LE;
-                    case ">=" -> Op.GE;
-                    case "<" -> Op.LT;
-                    case ">" -> Op.GT;
-                    default -> throw new IllegalArgumentException(line);
-                };
-                requires.add(new Requirement(lookup.apply(pre.group(1)), op,
-                        Integer.parseInt(pre.group(3)), line));
+                String[] sides = pre.group(1).split("==", -1);
+                if (sides.length != 2) {
+                    throw new IllegalArgumentException("requires expects an equality | " + line);
+                }
+                requires.add(new Requirement(new Expr.Parser(lookup, sides[0]).parse(),
+                        new Expr.Parser(lookup, sides[1]).parse(), line));
             } else if (post.matches() && result == null) {
                 result = new Expr.Parser(lookup, post.group(1)).parse();
             } else {
@@ -67,12 +81,13 @@ record FunctionContract(JMethod method, List<Requirement> requires, Expr result)
 
     // 同一份声明既可用于证明函数体里的调用，也可在主分析中实例化。
     // 每次先检查所有前置条件。没有证明的前置条件绝不能拿来缩小实参。
-    Id instantiate(IntEGraph graph, EGraphGuards facts, Function<Var, Id> actual) {
+    Id instantiate(IntEGraph graph, Function<Var, Id> actual) {
         for (Requirement r : requires) {
-            Id arg = actual.apply(r.parameter);
-            if (!facts.proves(arg, r.op, r.constant)) {
+            Id left = r.left.eval(graph, actual);
+            Id right = r.right.eval(graph, actual);
+            if (!IntEGraph.same(left, right)) {
                 throw new IllegalArgumentException("call " + method.getName() + " | " + r.text
-                        + " | actual " + graph.describe(arg));
+                        + " | goal " + graph.explainEquality(left, right));
             }
         }
         return result.eval(graph, actual);
@@ -80,10 +95,11 @@ record FunctionContract(JMethod method, List<Requirement> requires, Expr result)
 
     static Map<JMethod, FunctionContract> load() {
         String path = System.getProperty("pku.contracts");
-        if (path == null) return Map.of();
+        boolean infer = Boolean.getBoolean("pku.inferContracts");
+        if (path == null && !infer) return Map.of();
         Map<String, List<String>> lines = new LinkedHashMap<>();
         try {
-            for (String row : Files.readAllLines(Path.of(path))) {
+            for (String row : path == null ? List.<String>of() : Files.readAllLines(Path.of(path))) {
                 if (row.isBlank() || row.strip().startsWith("#")) continue;
                 String[] pair = row.split(":", 2);
                 if (pair.length != 2) throw new IllegalArgumentException("expected method: clause");
@@ -93,7 +109,7 @@ record FunctionContract(JMethod method, List<Requirement> requires, Expr result)
             System.out.println("CONTRACT file UNKNOWN " + e.getMessage());
             return Map.of();
         }
-        if (lines.isEmpty()) return Map.of();
+        if (lines.isEmpty() && !infer) return Map.of();
         var methods = World.get().getClassHierarchy().applicationClasses()
                 .flatMap(c -> c.getDeclaredMethods().stream()).toList();
         Map<JMethod, FunctionContract> candidates = new LinkedHashMap<>();
@@ -138,6 +154,7 @@ record FunctionContract(JMethod method, List<Requirement> requires, Expr result)
                     ? " UNKNOWN " + blocked.get(m) : " VERIFIED"));
         }
         candidates.keySet().removeAll(blocked.keySet());
+        if (infer) new ContractInference(candidates).infer(methods, lines.keySet());
         return candidates;
     }
 }

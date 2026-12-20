@@ -11,7 +11,7 @@ SUITE = ROOT / "experiments/contracts/a2"
 
 
 class ContractTests(unittest.TestCase):
-    def analyze(self, name, replace=(), profile="a2"):
+    def analyze(self, name, replace=(), profile="a2", fallback=None):
         source = SUITE / (name + ".java")
         with tempfile.TemporaryDirectory() as tmp:
             case = Path(tmp) / profile / source.name
@@ -23,7 +23,7 @@ class ContractTests(unittest.TestCase):
             case.write_text(text, encoding="utf-8")
             case.with_suffix(".out").write_bytes(source.with_suffix(".out").read_bytes())
             report = Path(tmp) / "result.json"
-            run = subprocess.run([sys.executable, str(ROOT / "tools/compare.py"), "--case", str(case),
+            run = subprocess.run([sys.executable, str(ROOT / "tools/compare.py"), "--polynomial", "on", "--case", str(case),
                                   "--contracts", "--report", str(report)],
                                  capture_output=True, text=True, timeout=120)
             self.assertTrue(report.exists(), run.stdout + run.stderr)
@@ -33,11 +33,26 @@ class ContractTests(unittest.TestCase):
             messages = "\n".join(after["contracts"] + after["skipped"])
             # Mutants use the original .out only to run the harness. For rejected
             # specs compare every query with the unannotated analysis instead.
-            if replace and profile == "a2":
+            if fallback is None:
+                fallback = bool(replace) and profile == "a2"
+            if fallback:
                 self.assertEqual(after["rows"], data["before"][key]["rows"], messages)
             else:
                 self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
             return messages, after["rows"]
+
+    def test_joint_preconditions(self):
+        msg, rows = self.analyze("Guarded", [
+            ("x == y", "x*y == a\n    //@ requires x*z == b"),
+            ("result == 2 * x", "result == 0"),
+            ("twice(int x, int y)", "cross(int x, int y, int z, int a, int b)"),
+            ("if (x != y) return 42;\n        x = x + x;\n        return x;", "return a*z - b*y;"),
+            ("twice(n, n + 0) - 2 * n", "cross(n, 2, 3, n+n, 3*n)"),
+            ("twice(-1, 0)", "cross(0, 1, 1, 1, 0)")
+        ], fallback=False)
+        self.assertIn("cross VERIFIED", msg)
+        self.assertIn("cross SKIPPED", msg)
+        self.assertEqual(rows, {"1": "0", "2": "+"})
 
     def test_recursion(self):
         msg, rows = self.analyze("DoubleRec")
@@ -58,8 +73,8 @@ class ContractTests(unittest.TestCase):
         msg, rows = self.analyze("Guarded")
         self.assertIn("twice VERIFIED", msg)
         self.assertIn("twice SKIPPED", msg)
-        self.assertIn("actual -1", msg)
-        self.assertEqual(rows["2"], "+")  # twice(-1) returns 42, never -2
+        self.assertIn("goal -1 == 0", msg)
+        self.assertEqual(rows["2"], "+")  # twice(-1, 0) returns 42, never -2
 
     def test_wrong_step(self):
         msg, _ = self.analyze("DoubleRec", [("2 * n", "3 * n")])
@@ -74,12 +89,40 @@ class ContractTests(unittest.TestCase):
         self.assertIn("g UNKNOWN dependency f", msg)
 
     def test_missing_recursive_precondition(self):
-        msg, _ = self.analyze("DoubleRec", [("twice(n - 1) + 2", "twice(n - 2) + 4")])
-        self.assertIn("twice UNKNOWN call twice | requires n >= 0", msg)
+        msg, _ = self.analyze("Accumulator", [("acc = acc + 1", "acc = acc + 2")])
+        self.assertIn("add UNKNOWN call add | require n + acc == 0", msg)
+        self.assertIn("goal", msg)
 
-    def test_overflow_is_not_monotone(self):
-        msg, _ = self.analyze("DoubleRec", [("twice(n - 1) + 2", "twice(n + 1) - 2")])
-        self.assertIn("twice UNKNOWN call twice | requires n >= 0", msg)
+    def test_shifted_equality(self):
+        msg, rows = self.analyze("Guarded", [
+            ("x == y", "x + 2 == 0"), ("2 * x", "-4"),
+            ("if (x != y)", "if (x != -2)"),
+            ("twice(n, n + 0) - 2 * n", "twice(-2, n) + 4")
+        ], fallback=False)
+        self.assertIn("twice VERIFIED", msg)
+        self.assertIn("goal 1 == 0", msg)
+        self.assertEqual(rows, {"1": "0", "2": "+"})
+
+    def test_two_equalities(self):
+        msg, _ = self.analyze("Guarded", [
+            ("x == y", "x == y\n    //@ requires y + 2 == 0"),
+            ("2 * x", "-4"), ("twice(n, n + 0) - 2 * n", "twice(-2, -2) + 4")
+        ], fallback=False)
+        self.assertIn("twice VERIFIED", msg)
+
+    def test_reject_inequalities(self):
+        for op in ("!=", ">", "<", ">=", "<="):
+            with self.subTest(op=op):
+                msg, _ = self.analyze("Guarded", [("x == y", "x " + op + " 0")])
+                self.assertIn("UNKNOWN requires expects an equality", msg)
+
+    def test_no_cancellation_by_two(self):
+        msg, _ = self.analyze("Guarded", [("x == y", "2 * x == 2 * y")])
+        self.assertIn("twice UNKNOWN return", msg)
+
+    def test_equality_is_path_local(self):
+        msg, _ = self.analyze("DoubleRec", [("return twice(n - 1) + 2;", "return 0;")])
+        self.assertIn("twice UNKNOWN return", msg)
 
     def test_unrecognized_parameter(self):
         msg, _ = self.analyze("DoubleRec", [("2 * n", "2 * unknown")])
@@ -89,7 +132,7 @@ class ContractTests(unittest.TestCase):
         msg, rows = self.analyze("Guarded", [
             ("    //@ requires", "    static int saved;\n    //@ requires"),
             ("        x = x + x;", "        saved = 42;\n        x = x + x;"),
-            ("Benchmark.testSign(2, twice(-1));", "Benchmark.testSign(2, saved);")
+            ("Benchmark.testSign(2, twice(-1, 0));", "Benchmark.testSign(2, saved);")
         ], profile="a5")
         self.assertIn("twice VERIFIED", msg)
         self.assertEqual(rows["2"], "+")

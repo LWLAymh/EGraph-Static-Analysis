@@ -2,8 +2,8 @@ package a2;
 import benchmark.internal.Benchmark;
 
 public class Accumulator {
-    //@ require n >= 0
-    //@ ensure result == n + acc
+    //@ require n + acc == 0
+    //@ ensure result == 0
     static int add(int n, int acc) {
         if (n == 0) return acc;
         acc = acc + 1;

@@ -54,9 +54,12 @@ def main():
         entry.write_text(code.replace(old, new), encoding="utf-8")
     elif new not in code:
         raise SystemExit("Unexpected CourseAnalysis entry point in build/handout.")
+    # Earlier builds copied the retired interval helper into the disposable checkout.
+    (package / "EGraphGuards.java").unlink(missing_ok=True)
     for filename in ("MySolver.java", "IntEGraph.java",
-                     "Expr.java", "LoopHint.java", "InvariantVerifier.java",
-                     "FunctionContract.java", "ContractVerifier.java", "EGraphGuards.java"):
+                     "Expr.java", "CandidateTerms.java", "GhostVariables.java",
+                     "LoopHint.java", "InvariantVerifier.java", "LoopInference.java",
+                     "FunctionContract.java", "ContractVerifier.java", "ContractInference.java"):
         shutil.copyfile(ROOT / "src/main/java/pku" / filename, package / filename)
     wrapper = framework / ("gradlew.bat" if os.name == "nt" else "gradlew")
     command = [str(wrapper), "fatJar"]

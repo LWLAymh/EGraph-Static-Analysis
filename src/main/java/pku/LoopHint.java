@@ -27,21 +27,24 @@ import java.util.Set;
 import java.util.function.Function;
 import java.util.regex.Pattern;
 
-/** A group of facts at one main-method loop header. No assumptions go into global union-find. */
+/** One loop header. Exit identities refer only to fresh symbols bound on its normal exit. */
 final class LoopHint {
     final int header;
     final int exit;
     final int line;
-    final Map<Var, Expr> equations = new LinkedHashMap<>();
-    final Map<Var, String> candidates = new LinkedHashMap<>();
+    record Equation(Expr left, Expr right, String text) {}
+    final List<Equation> equations = new ArrayList<>();
+    private final Map<Var, Expr> definitions = new LinkedHashMap<>();
+    String counterText;
     final Set<Var> variables = new LinkedHashSet<>();
     private final Map<Var, Id> exitTerms = new HashMap<>();
+    final GhostVariables ghosts = new GhostVariables();
     Var counter;
     final Set<Integer> values = new TreeSet<>();
 
     record Partition(int header, int value) {}
 
-    private LoopHint(If guard) {
+    LoopHint(If guard) {
         header = guard.getIndex();
         exit = guard.getTarget().getIndex();
         line = guard.getLineNumber();
@@ -55,7 +58,7 @@ final class LoopHint {
 
     // javac -g retains line numbers and local names. Only accept an unambiguous
     // forward exit guard targeted by a backedge on the annotated source line.
-    private static LoopHint locate(IR ir, int line) {
+    static LoopHint locate(IR ir, int line) {
         if (!ir.getExceptionEntries().isEmpty()) throw new IllegalArgumentException("exception handler");
         Set<If> guards = new HashSet<>();
         for (Stmt stmt : ir) {
@@ -85,6 +88,7 @@ final class LoopHint {
     static Map<Integer, LoopHint> load(IR ir, IntEGraph graph) {
         String mode = System.getProperty("pku.loops", "off");
         if (mode.equals("off")) return Map.of();
+        if (mode.equals("infer")) return LoopInference.infer(ir, graph);
         if (!mode.equals("assume") && !mode.equals("verify")) throw new IllegalArgumentException("invalid loop mode");
         Map<Integer, List<String>> groups = new LinkedHashMap<>();
         try {
@@ -103,16 +107,17 @@ final class LoopHint {
             int line = group.getKey();
             try {
                 var hint = locate(ir, line);
-                for (String text : group.getValue()) hint.parse(ir, text);
-                // Validate substitutions in isolation before using any global graph budget.
-                hint.bind(new IntEGraph(), new HashMap<>());
-                String status = mode.equals("verify")
-                        ? new InvariantVerifier(ir, hint).verify() : "ASSUMED";
+                var clauses = hint.ghosts.parse(ir, group.getValue(), name -> hint.headerLocal(ir, name));
+                for (String text : clauses) hint.parse(ir, text);
+                // Ghost updates must always be verified, even if plain annotations are trusted.
+                boolean verify = mode.equals("verify") || !hint.ghosts.isEmpty();
+                if (!verify && hint.counter == null) hint.bind(new IntEGraph(), new HashMap<>());
+                String status = verify ? new InvariantVerifier(ir, hint).verify() : "ASSUMED";
                 if (!status.equals("ASSUMED") && !status.equals("VERIFIED")) {
                     System.out.println("INVARIANT " + line + " " + status);
                     continue;
                 }
-                if (hint.counter == null) hint.bind(graph, hint.exitTerms);
+                hint.prepareExit(graph);
                 System.out.println("INVARIANT " + line + " " + status);
                 accepted.put(hint.header, hint);
             } catch (IllegalArgumentException e) {
@@ -122,21 +127,37 @@ final class LoopHint {
         return accepted;
     }
 
-    private Var lookup(IR ir, String name) {
+    private static Var realLocal(IR ir, String name) {
         var vars = ir.getVars().stream().filter(v -> v.getName().equals(name)
                 && v.getType() instanceof IntType && !v.isConst()).toList();
         if (vars.size() != 1) throw new IllegalArgumentException("ambiguous or missing int " + name);
-        Var variable = vars.get(0);
+        return vars.get(0);
+    }
+
+    // 初始化和更新中的真实局部量只参与求值，不能仅因被引用就覆盖出口绑定。
+    private Var headerLocal(IR ir, String name) {
+        Var v = realLocal(ir, name);
+        if (!ir.getParams().contains(v) && ir.getStmts().subList(0, header).stream()
+                .noneMatch(stmt -> stmt.getDef().orElse(null) == v)) {
+            throw new IllegalArgumentException("not a loop entry variable " + name);
+        }
+        return v;
+    }
+
+    private Var lookup(IR ir, String name) {
+        Var variable = ghosts.get(name);
+        if (variable == null) variable = realLocal(ir, name);
         variables.add(variable);
         return variable;
     }
 
-    private void parse(IR ir, String text) {
+    void parse(IR ir, String text) {
         var finite = Pattern.compile("(\\w+)\\s+in\\s*\\{([^}]+)}").matcher(text);
         if (finite.matches()) {
+            if (!ghosts.isEmpty()) throw new IllegalArgumentException("ghost requires equality invariants");
             if (counter != null || !equations.isEmpty()) throw new IllegalArgumentException("mixed domains");
             counter = lookup(ir, finite.group(1));
-            candidates.put(counter, text);
+            counterText = text;
             for (String number : finite.group(2).split(",", -1)) values.add(Integer.parseInt(number.trim()));
             if (values.size() > 16) throw new IllegalArgumentException("partition limit");
             return;
@@ -147,33 +168,52 @@ final class LoopHint {
         }
         Expr left = new Parser(name -> lookup(ir, name), sides[0]).parse();
         Expr right = new Parser(name -> lookup(ir, name), sides[1]).parse();
-        // Isolate a unit-coefficient leading variable: a+b == 0 becomes a == 0-b.
+        Expr originalLeft = left, originalRight = right;
+        // 优先保留能直接代入的表示（a+b == 0 可写成 a == 0-b）。
+        // 移项只用加减，乘法两侧都保留，不能在 Java int 上随便约分。
         while (left instanceof BinaryExpr b && b.op() != Op.MUL) {
             right = new BinaryExpr(b.op() == Op.ADD ? Op.SUB : Op.ADD, right, b.right());
             left = b.left();
         }
-        if (!(left instanceof Variable v) || equations.putIfAbsent(v.var(), right) != null) {
-            throw new IllegalArgumentException("use a distinct leading variable per equality");
+        if (left instanceof Variable v) {
+            definitions.putIfAbsent(v.var(), right);
+            equations.add(new Equation(left, right, text));
+        } else {
+            equations.add(new Equation(originalLeft, originalRight, text));
         }
-        candidates.put(v.var(), text);
     }
 
-    // Each free variable gets its own atom. Substitution shares that atom across
-    // the equations of this loop only. No equality is asserted between old inputs.
+    // 入口验证不调用 bind。归纳假设和出口各用一组独立的新符号。
+    // 可直接代入的定义是优化，不是语法限制。循环依赖用新符号打断，
+    // 后面仍然把所有等式加入图中，不能因为挑了一条定义就丢掉其他约束。
     void bind(IntEGraph graph, Map<Var, Id> terms) {
         var pending = new HashSet<Var>();
         Function<Var, Id> resolve = new Function<>() {
             public Id apply(Var v) {
                 if (terms.containsKey(v)) return terms.get(v);
-                if (!pending.add(v)) throw new IllegalArgumentException("cyclic definitions");
-                Expr e = equations.get(v);
-                Id result = e == null ? graph.fresh(v.getName() + "@head") : e.eval(graph, this);
-                terms.put(v, result);
+                Expr e = definitions.get(v);
+                if (e == null || !pending.add(v)) {
+                    Id atom = graph.loopSymbol(v.getName() + "@head");
+                    terms.put(v, atom);
+                    return atom;
+                }
+                Id value = e.eval(graph, this);
                 pending.remove(v);
-                return result;
+                terms.putIfAbsent(v, value);
+                return terms.get(v);
             }
         };
         for (Var var : variables) resolve.apply(var);
+        for (Equation eq : equations) {
+            Id left = eq.left.eval(graph, terms::get);
+            Id right = eq.right.eval(graph, terms::get);
+            graph.assumeEqual(left, right);
+        }
+    }
+
+    void prepareExit(IntEGraph graph) {
+        if (!equations.isEmpty()) bind(graph, exitTerms);
+        ghosts.hide(exitTerms);
     }
 
     Map<Var, Id> exitTerms() {

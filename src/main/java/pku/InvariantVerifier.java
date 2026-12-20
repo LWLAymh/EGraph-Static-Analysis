@@ -74,6 +74,9 @@ final class InvariantVerifier {
             var state = path.locals();
             if (--budget < 0) throw new IllegalArgumentException("proof budget exceeded");
             if (pc == hint.header) {
+                // 第一次到达时初始化，回边（含 continue）才执行更新。
+                // 归纳步从任意满足不变量的循环头状态出发，不能重新使用初值。
+                hint.ghosts.atHeader(step, graph, state, v -> read(state, v));
                 String blocked = obstruction(state);
                 if (blocked != null) return blocked;
                 continue;
@@ -102,14 +105,15 @@ final class InvariantVerifier {
         if (hint.counter != null) {
             Id id = read(state, hint.counter);
             if (id.constant() != null && hint.values.contains(id.constant())) return null;
-            return "candidate [" + hint.candidates.get(hint.counter) + "] | goal "
+            return "candidate [" + hint.counterText + "] | goal "
                     + graph.describe(id) + " in " + hint.values;
         }
-        for (var eq : hint.equations.entrySet()) {
-            Id left = read(state, eq.getKey());
-            Id right = eq.getValue().eval(graph, v -> read(state, v));
+        // 同时检查每一条等式，后继状态中的待证目标不能作为新的假设。
+        for (var eq : hint.equations) {
+            Id left = eq.left().eval(graph, v -> read(state, v));
+            Id right = eq.right().eval(graph, v -> read(state, v));
             if (!IntEGraph.same(left, right)) {
-                return "candidate [" + hint.candidates.get(eq.getKey()) + "] | goal "
+                return "candidate [" + eq.text() + "] | goal "
                         + graph.explainEquality(left, right);
             }
         }

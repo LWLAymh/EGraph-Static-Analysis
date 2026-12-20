@@ -386,7 +386,7 @@ public final class MySolver {
         private void bindExit(AnalysisNode node, JointState out) {
             if (!node.context().calls().isEmpty()) return;
             LoopHint hint = loops.get(node.stmtIndex());
-            if (hint == null || hint.counter != null) return;
+            if (hint == null) return;
             for (var item : hint.exitTerms().entrySet()) {
                 Var variable = item.getKey();
                 int sign = value(out, variable).sign();
@@ -712,8 +712,11 @@ public final class MySolver {
                 sign &= 5;
             }
             if (sign == 1) {
-                // A temporary such as i*i may be zero on the first exit only.
-                // Keep its equivalent expression for joins with later exits.
+                // 首次到达出口时 y*y 可能暂时为零。若先折叠为常量，再计算
+                // x*x + y*y 就会丢掉已验证的关系。保留符号项供下一条 IR 使用。
+                if (term != null && term.dependsOnLoop()) {
+                    return new JointValue(1, Set.of(), false, term, graph.literal(0));
+                }
                 if (term != null && !loops.isEmpty()) {
                     return new JointValue(1, Set.of(), false, graph.literal(0), term);
                 }
@@ -1105,7 +1108,7 @@ public final class MySolver {
                         // 用调用前的实参项实例化已证明的等式。不修改入口、可达性或堆。
                         IntEGraph.Id term = null;
                         try {
-                            term = contract.instantiate(graph, new EGraphGuards(graph), param -> {
+                            term = contract.instantiate(graph, param -> {
                                 int index = callee.ir.getParams().indexOf(param);
                                 var arg = value(in, exp.getArg(index)).term();
                                 if (arg == null) throw new IllegalArgumentException("unknown " + param.getName());
