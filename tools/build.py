@@ -54,7 +54,9 @@ def main():
         entry.write_text(code.replace(old, new), encoding="utf-8")
     elif new not in code:
         raise SystemExit("Unexpected CourseAnalysis entry point in build/handout.")
-    for filename in ("MySolver.java", "IntEGraph.java"):
+    for filename in ("MySolver.java", "IntEGraph.java",
+                     "Expr.java", "LoopHint.java", "InvariantVerifier.java",
+                     "FunctionContract.java", "ContractVerifier.java", "EGraphGuards.java"):
         shutil.copyfile(ROOT / "src/main/java/pku" / filename, package / filename)
     wrapper = framework / ("gradlew.bat" if os.name == "nt" else "gradlew")
     command = [str(wrapper), "fatJar"]

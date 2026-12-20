@@ -1,6 +1,8 @@
 package pku;
 
 import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.StringJoiner;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -31,7 +33,7 @@ final class IntEGraph {
             this.literal = literal;
         }
 
-        private Id root() {
+        Id root() {
             Id x = this;
             while (x.parent != x) {
                 x.parent = x.parent.parent;
@@ -120,6 +122,63 @@ final class IntEGraph {
     // Lab A 唯一的外部整数输入。不同方法里的 Var 编号不能用作全局符号。
     final Id inputLength = new Id(nextId++, null);
     private final Id placeholder = new Id(nextId++, null);
+
+    // A fresh, unconstrained value, distinct from every other proof or loop.
+    Id fresh() {
+        return new Id(nextId++, null);
+    }
+
+    private final Map<Integer, String> symbolNames = new HashMap<>();
+
+    Id fresh(String name) {
+        Id id = fresh();
+        symbolNames.put(id.serial, name);
+        return id;
+    }
+
+    // Read-only diagnostics. Do not intern a subtraction or consume graph budget
+    // while explaining an unsuccessful proof.
+    private Polynomial snapshot(Id id) {
+        Id root = id.root();
+        if (root.literal != null) return Polynomial.constant(root.literal);
+        return root.form != null ? root.form : Polynomial.atom(root.serial);
+    }
+
+    private String render(Polynomial polynomial) {
+        if (polynomial.terms.isEmpty()) return "0";
+        var parts = new ArrayList<>(polynomial.terms.entrySet());
+        parts.sort(Comparator.<Map.Entry<List<Integer>, Integer>>comparingInt(
+                part -> part.getKey().size()).reversed().thenComparing(part -> part.getKey().toString()));
+        StringBuilder out = new StringBuilder();
+        for (var part : parts) {
+            int coefficient = part.getValue();
+            if (out.length() != 0) out.append(coefficient < 0 ? " - " : " + ");
+            else if (coefficient < 0) out.append('-');
+            long magnitude = Math.abs((long) coefficient);
+            var factors = new StringJoiner("*");
+            if (magnitude != 1 || part.getKey().isEmpty()) factors.add(Long.toString(magnitude));
+            for (int atom : part.getKey()) {
+                factors.add(symbolNames.getOrDefault(atom, "e#" + atom));
+            }
+            out.append(factors);
+        }
+        return out.toString();
+    }
+
+    String describe(Id id) {
+        return render(snapshot(id));
+    }
+
+    String explainEquality(Id left, Id right) {
+        Polynomial a = snapshot(left);
+        Polynomial b = snapshot(right);
+        String goal = render(a) + " == " + render(b);
+        if (left.constant() != null && right.constant() != null) return goal;
+        Polynomial difference = a.add(b, true);
+        if (difference == null) return goal + " | reduction budget exceeded";
+        String reduced = "0 == " + render(difference);
+        return goal.equals(reduced) ? goal : goal + " | reduced [" + reduced + "]";
+    }
 
     Id literal(int n) {
         return literals.computeIfAbsent(n, k -> new Id(nextId++, k));

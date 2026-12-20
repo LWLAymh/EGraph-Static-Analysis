@@ -213,7 +213,7 @@ public final class MySolver {
     // 一个方法上下文：最近三个调用语句。用 Invoke 对象区分不同方法中的同号语句。
     // 这是 Map 的键：同一方法由不同调用历史到达时，形参和局部变量可分开分析。
     // 调用历史从旧到新排列，call_context 负责保留最后三项；record 本身不自动截断。
-    record MethodContext(JMethod method, List<Invoke> calls) {
+    record MethodContext(JMethod method, List<Invoke> calls, LoopHint.Partition partition) {
         MethodContext {
             // Map 的键不能在插入后改变，因此保存不可修改的列表。
             calls = List.copyOf(calls);
@@ -346,7 +346,7 @@ public final class MySolver {
     // path 区分多维数组隐式分配的子数组；调用历史区分工厂方法产生的对象。
     // New 自带所属方法身份，不同方法相同语句编号不会撞在一起。
     // 同一分配位置可按有限调用历史细分对象；输出时才换成 Benchmark.alloc 标号。
-    private record JointHeap(New allocation, List<Invoke> calls, String path) {}
+    private record JointHeap(New allocation, List<Invoke> calls, String path, LoopHint.Partition partition) {}
 
     // object=-1 表示静态字段；field=null 表示数组的 zero/rest 元素位置。
     // 例如 (h,p,-1) 是对象字段，(-1,C.n,-1) 是静态字段，(h,null,0/1) 是数组槽。
@@ -360,6 +360,44 @@ public final class MySolver {
         // 默认启用。通过 -Dpku.egraph=false 可在相同 JAR 上复现原分析。
         private final boolean useGraph = Boolean.parseBoolean(System.getProperty("pku.egraph", "true"));
         private final IntEGraph graph = new IntEGraph();
+        private Map<Integer, LoopHint> loops = Map.of();
+        private Map<JMethod, FunctionContract> contracts = Map.of();
+        private final Map<Integer, String> skippedContracts = new TreeMap<>();
+
+        // Partition only concrete counter values. An unexpected or unknown value
+        // gets its own ordinary merged state instead of dropping a feasible path.
+        private MethodContext partition(MethodContext context, int index, JointState state) {
+            if (loops.isEmpty() || !context.calls().isEmpty()) return context;
+            var key = context.partition();
+            if (key != null && (index < key.header() || index >= loops.get(key.header()).exit)) {
+                key = null;
+            }
+            var hint = loops.get(index);
+            if (hint != null && hint.counter != null) {
+                Integer n = value(state, hint.counter).constant();
+                key = n != null && hint.values.contains(n) ? new LoopHint.Partition(index, n) : null;
+            }
+            return java.util.Objects.equals(key, context.partition()) ? context
+                    : new MethodContext(context.method(), context.calls(), key);
+        }
+
+        // The guard's exit edge still has the loop-head values. A break can
+        // follow mutations and reaches the same successor without this binding.
+        private void bindExit(AnalysisNode node, JointState out) {
+            if (!node.context().calls().isEmpty()) return;
+            LoopHint hint = loops.get(node.stmtIndex());
+            if (hint == null || hint.counter != null) return;
+            for (var item : hint.exitTerms().entrySet()) {
+                Var variable = item.getKey();
+                int sign = value(out, variable).sign();
+                if (sign == 0) continue;
+                // Even the first zero-iteration exit needs the same symbolic basis.
+                // Collapsing a zero sign to literal 0 here loses the relation at join.
+                var term = item.getValue();
+                out.locals.put(variable.getIndex(), term.constant() == null
+                        ? new JointValue(sign, Set.of(), false, term) : integer(term.constant()));
+            }
+        }
         private final Map<JointHeap, Integer> heaps = new HashMap<>();
         private final Map<Integer, Type> heapTypes = new HashMap<>();
         private final Map<Integer, Integer> heapLengths = new HashMap<>();
@@ -508,6 +546,7 @@ public final class MySolver {
         // 正常控制流边统一在这里合流、调度，不递归执行后继。
         // 首次到达即使是空状态也要入队，例如 main、无参方法和纯整数程序。
         private void propagate(MethodContext context, int index, JointState state) {
+            context = partition(context, index, state);
             // 第 1 步：找到“目标方法 + 最近三次调用位置”对应的容器；不同上下文的语句输入表互相独立。
             JointMethod data = method(context);
             // 第 2 步：过滤越界后继。index 是该方法 IR 中的语句下标，不是 Java 源码行号。
@@ -536,13 +575,13 @@ public final class MySolver {
             if (history.size() > 3) {
                 history.remove(0);
             }
-            return new MethodContext(target, history);
+            return new MethodContext(target, history, caller.partition());
         }
 
         // 按分配位置、调用历史、数组子路径取得稳定编号；heaps.size() 只在首次创建时使用。
         // 内部 heapId 可以为 0，与 alloc 的正整数输出标号不是同一套编号。
         private int heap(New allocation, MethodContext context, String path, Type type) {
-            var key = new JointHeap(allocation, context.calls(), path);
+            var key = new JointHeap(allocation, context.calls(), path, context.partition());
             int id = heaps.computeIfAbsent(key, unused -> heaps.size());
             heapTypes.put(id, type);
             if (path.isEmpty() && allocationLabels.containsKey(allocation)) {
@@ -672,7 +711,14 @@ public final class MySolver {
             if (IntEGraph.same(term, graph.inputLength)) {
                 sign &= 5;
             }
-            if (sign == 1) return integer(0);
+            if (sign == 1) {
+                // A temporary such as i*i may be zero on the first exit only.
+                // Keep its equivalent expression for joins with later exits.
+                if (term != null && !loops.isEmpty()) {
+                    return new JointValue(1, Set.of(), false, graph.literal(0), term);
+                }
+                return integer(0);
+            }
             return new JointValue(sign, Set.of(), false, term);
         }
 
@@ -1053,7 +1099,35 @@ public final class MySolver {
                 out.repeated.addAll(callee.exit.repeated);
                 // 第 8 步：若调用语句有接收返回值的左侧，就写回它的局部编号；void 调用或丢弃返回值没有这个左侧。
                 if (call.getResult() != null) {
-                    out.locals.put(call.getResult().getIndex(), callee.returned);
+                    JointValue returned = callee.returned;
+                    var contract = contracts.get(target);
+                    if (contract != null && returned.sign() != 0) {
+                        // 用调用前的实参项实例化已证明的等式。不修改入口、可达性或堆。
+                        IntEGraph.Id term = null;
+                        try {
+                            term = contract.instantiate(graph, new EGraphGuards(graph), param -> {
+                                int index = callee.ir.getParams().indexOf(param);
+                                var arg = value(in, exp.getArg(index)).term();
+                                if (arg == null) throw new IllegalArgumentException("unknown " + param.getName());
+                                return arg;
+                            });
+                        } catch (IllegalArgumentException blocked) {
+                            // 主分析的上下文合流可能丢掉证明时的条件。这里只退回普通返回值。
+                            // 仅记录 main 的调用位置，避免递归上下文重复刷屏。
+                            if (node.context().calls().isEmpty()) {
+                                skippedContracts.put(call.getIndex(), "CONTRACT_CALL " + target.getName()
+                                        + " SKIPPED line " + call.getLineNumber() + " | " + blocked.getMessage());
+                            }
+                        }
+                        // 初次出现的出口可能只有基例，临时符号为零。此时仍要保留
+                        // 2*n 这类通用项，否则调用后的运算会把首次近似误当成常量。
+                        if (term != null) {
+                            returned = term.constant() == null
+                                    ? new JointValue(returned.sign(), Set.of(), false, term)
+                                    : integer(term.constant());
+                        }
+                    }
+                    out.locals.put(call.getResult().getIndex(), returned);
                 }
                 // 第 9 步：传播到 caller 中调用后的下一条 IR；多个目标、多个前驱都会在 propagate 中取并集。
                 propagate(node.context(), node.stmtIndex() + 1, out);
@@ -1121,6 +1195,7 @@ public final class MySolver {
                         // IR 的 if 表示“条件成立就跳到 target”；不成立才执行 i+1。target 不一定在后面，也可能是循环回边。
                         int next = truth ? branch.getTarget().getIndex() : node.stmtIndex() + 1;
                         // 这里只合流并按需入队，不立即执行后继；循环也通过同一机制逐轮扩大输入直到稳定。
+                        if (truth) bindExit(node, selected);
                         propagate(node.context(), next, selected);
                     }
                 }
@@ -1214,10 +1289,14 @@ public final class MySolver {
         // 主循环：初始化 main，反复处理状态或返回依赖发生变化的节点；队列为空才汇总结果。
         private CourseResult solve(JMethod main) {
             // 第 1 步：扫描 alloc 标记并给后面的 new 建立输出标签索引；这一步只建元数据，不执行任何待分析方法。
+            if (useGraph) {
+                loops = LoopHint.load(main.getIR(), graph);
+                contracts = FunctionContract.load();
+            }
             index_allocations();
             // 第 2 步：从 main 的第 0 条 IR 开始。List.of() 是空调用历史，因为 main 没有 caller。
             // new JointState() 表示已经可达、但暂时没有局部值和对象的入口，不表示整个 main 不可达。
-            propagate(new MethodContext(main, List.of()), 0, new JointState());
+            propagate(new MethodContext(main, List.of(), null), 0, new JointState());
             // 第 3 步：反复取出需要重算的节点。输入合流、分支回边、被调出口变化都可能产生新任务。
             // 分析的是有限抽象状态的变化，不是按实际输入运行程序；递归程序也由这一个队列推进。
             while (!worklist.isEmpty()) {
@@ -1230,6 +1309,7 @@ public final class MySolver {
             }
             // 第 5 步：队列为空表示当前所有可达输入与返回依赖都稳定了，再读取查询点结果。
             // 不比较 Function 对象，也不枚举任意参数：固定点针对从 main 实际传播到的上下文和抽象状态。
+            skippedContracts.values().forEach(System.out::println);
             return joint_results();
         }
     }
