@@ -1,0 +1,49 @@
+# Precision measurements
+
+[Overview](../README.md) · [Implementation](architecture.md) · [Run the comparison](../tools/compare.py)
+
+Measured locally on Windows with JDK 17 and Python 3.12 using the [pinned framework](upstream.md). Each program is compiled once. Two separate JVMs run the same analyzer JAR with the E-graph extension disabled and enabled. The baseline is this project's joint solver with `-Dpku.egraph=false`. The upstream template solver is a separate implementation.
+
+A query improves if the enabled answer is a strict subset of the baseline answer. The tool counts a wider or incomparable set as a regression. It checks all enabled answers against the course scorer and exits with a nonzero status on a failed case or regression. Sign strings encode possible signs, e.g. `+-0` allows positive, negative and zero. Points-to answers are sets of allocation labels.
+
+## Public programs
+
+| Suite | Programs | Queries | Improved | Unchanged | Regressions |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| A1 · intraprocedural signs | 15 | 52 | 17 | 35 | 0 |
+| A2 · interprocedural signs | 15 | 41 | 0 | 41 | 0 |
+| A3 · intraprocedural pointers | 15 | 58 | 0 | 58 | 0 |
+| A4 · context-sensitive pointers | 15 | 52 | 0 | 52 | 0 |
+| A5 · combined analysis | 15 | 55 | 3 | 52 | 0 |
+| **Total** | **75** | **258** | **20** | **238** | **0** |
+
+Both modes achieved 150/150. The 20 narrower answers occur in 11 programs. Repeated reads after loops explain the gains in `LoopBreak`, `LoopContinue`, `NestedControl` and `NestedControlNegative`. In `BranchNegative`, constant-aware comparison removes an infeasible return path and narrows a points-to set from two objects to one.
+
+The switch controls the whole extension, including constant folding and branch refinement. The full gain cannot be attributed solely to polynomial rewriting. The public suite excludes hidden A5 tests.
+
+## Focused examples
+
+| Example | Improved / total | Purpose |
+| --- | ---: | --- |
+| [Algebra](../experiments/a1/Algebra.java) | 12 / 12 | Distribution, associativity, common factors and quotient identities |
+| [AlgebraGuards](../experiments/a1/AlgebraGuards.java) | 2 / 6 | Overflow, nonzero guards and counterexamples |
+| [BranchFacts](../experiments/a1/BranchFacts.java) | 2 / 4 | Branch-local equalities |
+| [DivGuard](../experiments/a1/DivGuard.java) | 4 / 4 | Guarded division and remainder |
+| [Identities](../experiments/a1/Identities.java) | 7 / 7 | Equivalent expressions and cancellation |
+| [Versions](../experiments/a1/Versions.java) | 2 / 3 | Assignments and loop iterations |
+| [AcrossCalls](../experiments/a2/AcrossCalls.java) | 3 / 3 | Arguments and return values |
+| [HeapValues](../experiments/a5/HeapValues.java) | 3 / 3 | Aliases, field snapshots and array accesses |
+| **Total** | **35 / 42** | **7 unchanged, 0 regressions** |
+
+These examples deliberately exercise the implemented rules. Each program has an adjacent `.out` file with the expected answer or acceptable bounds. They are reported separately from the public benchmarks.
+
+## Reproduce
+
+After [building the analyzer](../README.md#measure-precision), run these commands from the repository root.
+
+```sh
+python tools/compare.py --report results/public.json
+python tools/compare.py --extra --report results/extra.json
+```
+
+Each report contains a `summary` and paired `before` and `after` dictionaries keyed by program. Each program records its score and raw answers by query ID. Use `--jobs 1` for serial execution on machines with limited memory.
