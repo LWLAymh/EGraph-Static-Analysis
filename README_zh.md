@@ -2,13 +2,15 @@
 
 [English](README.md) · [快速上手](#快速上手) · [自动推导](#自动推导) · [手写 ghost](#手写-ghost-变量) · [实验结果](#实验结果) · [分析架构](docs/architecture.md)
 
+[文字报告（PDF）](report.pdf) · [幻灯片（PDF）](slides.pdf) · [报告原文](docs/technical-report.md) · [逐条实验结果](docs/experimental-results.csv)
+
 本项目在 [sa-lab-handout](https://github.com/Flying2019/sa-lab-handout) 的 Lab A 基础上，用 **E-graph（等价图）** 提高符号分析和指针分析的精度。分析器用 Java 17 编写，处理 [Tai-e](https://github.com/pascal-lab/Tai-e) 生成的中间表示。
 
 假设完全不知道 `a` 是正数、负数还是零，能确定 `(a + 7) - (7 + a)` 的结果吗？单看两边的符号很难判断。E-graph 利用交换律把两个和放进同一个等价类，因此能证明它们的差**一定为零**。
 
 分析器在赋值、函数调用和堆读取之间跟踪等式，支持**自动推导循环不变量和递归函数摘要**，也能用同一套等式引擎验证手写注解。证明过程不依赖 SMT 求解器。
 
-在 [A1–A5 的 75 个公开程序](#实验结果)上，相比本项目的基线，扩展版让 **258 个查询中的 22 个更精确**。两者的课程得分都是 150/150。
+在 67 个自建符号查询中，达到参考下界的查询从基线的 **11 个**增加到自动推导的 **63 个**。加入手写标注后，分析器还能证明一个涉及平方关系的查询，达到 **64 个**。详见[实验结果](#实验结果)。
 
 ## 快速上手
 
@@ -21,9 +23,9 @@ python tools/build.py
 python tools/compare.py --case experiments/a1/Identities.java
 ```
 
-[构建脚本](tools/build.py) 将[固定版本的课程框架](docs/upstream.md) 导出到 `build/handout/`，使用框架自带的 Gradle Wrapper 构建分析器。首次构建需要访问 GitHub 和 Gradle 依赖源。请修改 `src/` 中的 Java 文件，修改后重新构建。`build/` 中的文件由脚本生成。
+[构建脚本](tools/build.py) 将[固定版本的课程框架](docs/upstream.md) 导出到 `build/handout/`，使用框架自带的 Gradle Wrapper 构建分析器。首次构建需要访问 GitHub 和 Gradle 依赖源。请修改 `src/` 中的 Java 文件，修改后重新构建。`build/` 中的文件由脚本生成。 评测时会核对源文件、框架和 JAR 的哈希。若提示产物过期，运行 `python tools/build.py --offline` 重新构建。
 
-[Identities.java](experiments/a1/Identities.java) 先执行 `a = args.length - 4`、`b = a + 7` 和 `c = 7 + a`。运行后，7 个查询的答案都会更精确。前三个查询可以这样理解。
+[Identities.java](experiments/a1/Identities.java) 先执行 `a = args.length - 4`、`b = a + 7` 和 `c = 7 + a`。其中 6 个查询变得更精确。第 7 个查询是 `a % -1`，区间分析已经可以得到 `0`。前三个查询可以这样理解。
 
 | 查询 | 关闭 E-graph | 开启 E-graph | 推理依据 |
 | --- | --- | --- | --- |
@@ -59,7 +61,7 @@ java -cp build/demo pku.EGraphDemo
 [Compose.java](experiments/inference/a2/Compose.java) 没有任何注解。循环每轮执行 `a++` 和 `b--`，递归函数 `twice(n)` 每层加 2，直到 `n == 0`。用下面的命令同时推导两者的性质。
 
 ```sh
-python tools/compare.py --loops infer --infer-contracts --case experiments/inference/a2/Compose.java
+python tools/compare.py --polynomial on --loops infer --infer-contracts --case experiments/inference/a2/Compose.java
 ```
 
 | 表达式 | 自动证明的关系 | 推导前 → 推导后 |
@@ -67,6 +69,14 @@ python tools/compare.py --loops infer --infer-contracts --case experiments/infer
 | `balance = a + b` | 每次到达循环头时，`a + b == 0`。 | `+-0` → `0` |
 | `error = twice(n) - 2*n` | `twice` 正常返回时，结果等于 `2*n`。 | `+-0` → `0` |
 | `balance + error` | 以上两项都为零。 | `+-0` → `0` |
+
+手写组为这个例子单独提供[循环不变量](docs/examples/Compose.inv)和[函数契约](docs/examples/Compose.spec)。以下命令验证这两条等式。
+
+```sh
+python tools/compare.py --case experiments/inference/a2/Compose.java --polynomial on --loops verify --hints docs/examples/Compose.inv --contracts --spec docs/examples/Compose.spec
+```
+
+这两次运行中，`before failed expected bounds` 表示基线没有满足参考答案。可以查看 `failed_after: 0` 和 After 列中的三个 `0`，确认启用扩展后的结果。
 
 **循环不变量**。每个候选都使用一张独立的 E-graph。先检查到达循环头的各条入口路径，再只假设当前候选成立，检查包括 `continue` 在内的每一条回边。`break` 路径保留退出时的实际状态。
 
@@ -101,7 +111,7 @@ while (n > 0) {
 ```
 
 ```sh
-python tools/compare.py --loops verify --case experiments/ghosts/a1/GhostSquares.java
+python tools/compare.py --polynomial on --loops verify --case experiments/ghosts/a1/GhostSquares.java
 ```
 
 执行一轮后，`x' = 2*k + 2`、`y' = k*k + 2*k + 1`，两条等式对 `k' = k + 1` 仍然成立。正常退出时，分析器不需要知道 `k` 的具体值就能证明 `x*x == 4*y`，排除把结果设为 `-1` 的分支，将查询收窄为 `+`。
@@ -137,6 +147,7 @@ python tools/compare.py --contracts --case experiments/contracts/a2/MutualRec.ja
 | --- | --- |
 | `INFERRED` | 自动生成的候选已通过验证。 |
 | `SATURATION_LIMIT` | 达到重写预算，保留已证等式。 |
+| `GRAPH_LIMIT` | 图中已有 1,024 个二元节点。仍可直接化简无需新增节点的等式，如 `x-x`。 |
 | `VERIFIED` | 证明通过。每个调用点仍需单独检查实参是否满足前置条件。 |
 | `UNKNOWN` | 证明受阻。分析器忽略这项注解，报告第一个未解决的目标或原因。 |
 | `SKIPPED` | `main` 中某次调用无法使用已验证的契约，该调用保留普通分析结果。 |
@@ -148,6 +159,19 @@ INVARIANT 11 UNKNOWN preservation | candidate [a - b == 0] | goal b@head + 1 == 
 ```
 
 执行一次循环体后，两个计数器的差会增加 2，因此保持性验证卡在 `0 == 2`。诊断直接展示符号推理中的待证等式。验证器不搜索具体反例，也不使用 SMT 求解器。
+
+## 整数溢出
+
+默认按数学整数分析加、减、乘和取负。`--overflow`（或 `--overflow on`）模拟 Java 32 位 `int` 回绕。`--overflow off` 等同于不传参数。两次对照运行使用同一设置，报告中的 `metadata.overflow` 记录这个选择。直接启动 JVM 时，在 `-jar` 前加 `-Dpku.overflow=true` 即可开启。
+
+```sh
+python tools/compare.py --case build/handout/tests/a1/ReuseAfterKill.java --report results/math.json
+python tools/compare.py --case build/handout/tests/a1/ReuseAfterKill.java --overflow --report results/java.json
+```
+
+查看两份报告中 `after` → `a1-ReuseAfterKill` → `rows` → `1`。默认模式下 `x*x` 得到 `+0`。开启回绕后得到 `+-0`，因为 `46341 * 46341` 会变成负数。分析真实 Java 执行结果时请开启 `--overflow`。
+
+该选项同时作用于基线、两种 E-graph 引擎、循环不变量和函数契约。除法仍向零截断，显式窄化转换仍遵循 Java 语义。`javac` 已经折叠为字面量的表达式无法从 IR 还原。若两个模式的答案不同，可在 `Example.out` 旁提供 `Example.overflow.out`，回绕模式会优先使用它。
 
 ## 选择等式推理方式
 
@@ -161,37 +185,62 @@ INVARIANT 11 UNKNOWN preservation | candidate [a - b == 0] | goal b@head + 1 == 
 
 ## 实验结果
 
+### 符号查询达到参考下界的比例
+
+[文字报告](report.pdf)和[幻灯片](slides.pdf)选取了 43 个含符号查询的公开程序和 26 个自建程序。每个 `testSign` 编号在所属程序中只计一次，排除指针查询。若参考答案是 `L .. U`，课程评分允许结果落在两者之间，表中只把结果恰好等于 `L` 的查询计为最优。
+
+| 分析配置 | 原始测试（默认） | 自建测试（默认） | 原始测试（Java `int`） | 自建测试（Java `int`） |
+| --- | ---: | ---: | ---: | ---: |
+| 原分析器 | 118/122 | 11/67 | 117/122 | 10/67 |
+| 纯 E-graph | 122/122 | 35/67 | 121/122 | 34/67 |
+| 加入多项式优化 | 122/122 | 42/67 | 121/122 | 42/67 |
+| 多项式 + 自动推导不变量和函数契约 | 122/122 | 63/67 | 121/122 | 63/67 |
+| 多项式 + 验证手写标注 | 122/122 | 64/67 | 121/122 | 64/67 |
+
+默认采用数学整数语义。开启 `--overflow` 后，`ReuseAfterKill` 第 1 条查询需要考虑平方溢出得到负数的情况，`AlgebraGuards` 第 5 条查询的参考答案也随之改变。可以查看[逐条查询结果](docs/experimental-results.csv)和[各类测试的统计](docs/technical-report.md#4-evaluation)。
+
+在自建测试上，自动推导使达到下界的查询从 42 个增加到 63 个。例如在 [Compose](#自动推导) 中，分析器同时证明了 `a + b == 0` 和 `twice(n) == 2*n`，三个查询的结果都收窄为 `0`。手写组多解决的一个查询来自 [GhostSquares](#手写-ghost-变量)，其中用辅助变量记录了循环轮数。
+
+### 包含指针查询的精度对比
+
+下表沿用 Java `int` 回绕语义。复现这些数字时需要开启 `--overflow`。
+
 对照脚本把每个程序编译一次，用两个 JVM 分别分析。若新的符号集合或分配点集合是原答案的**真子集**，就记为更精确。结果变宽或两个集合不可比较都记为退化。课程评分允许答案落在一定范围内，因此两边即使都是满分，精度也可能不同。
 
 | 测试集 | 对照方式 | 查询数 | 更精确 | 退化 |
 | --- | --- | ---: | ---: | ---: |
-| 公开 A1–A5 | 基线 → E-graph 加多项式优化 | 258 | 20 | 0 |
-| 公开 A1–A5 | 纯 E-graph → 增加自动推导 | 258 | 2 | 0 |
-| 公开 A1–A5 | 基线 → 纯 E-graph 加自动推导 | 258 | **22** | 0 |
+| 公开 A1–A5 | 基线 → E-graph 加多项式优化 | 258 | 4 | 0 |
+| 公开 A1–A5 | 纯 E-graph → 增加自动推导 | 258 | 1 | 0 |
+| 公开 A1–A5 | 基线 → 纯 E-graph 加自动推导 | 258 | **5** | 0 |
 | 15 个循环和函数样例 | 纯 E-graph → 增加自动推导 | 19 | **16** | 0 |
-| 23 个专项样例 | 保持验证设置相同，纯模式 → 多项式优化 | 61 | 10 | 0 |
+| 8 个表达式、调用及堆样例 | 基线 → E-graph 加多项式优化 | 42 | 31 | 0 |
 
-基线是本项目关闭 E-graph 的联合分析器。22 个查询的提升来自基线和最终答案的逐条比较。以 `LoopAllocation` 为例，自动推导得到 `i in {0,1,2}` 后，查询 2 和 3 都从 `{1,2}` 收窄为 `{2}`。各专项测试集存在重叠，结果应分开看。[对照实验详情](docs/evaluation.md) · [自动推导结果](docs/inference.md#实测结果)
+公开程序的两次课程评分均为 150/150。基线关闭 E-graph，仍包含整数区间、单点常量运算和小循环分区。这些能力也会提高基线的精度，因此这里重新逐条比较了两侧的答案。以 `LoopAllocation` 为例，自动推导得到 `i in {0,1,2}` 后，查询 2 从 `{1,2}` 收窄为 `{2}`。各专项测试集存在重叠，结果应分开看。[对照实验详情](docs/evaluation.md) · [自动推导结果](docs/inference.md#实测结果)
 
 下面前两条命令分别将基线答案保存在 `public.json` 的 `before` 中，将最终答案保存在 `auto-public.json` 的 `after` 中。第三条运行 15 个专项程序。最后一条用同一组循环注解单独比较多项式优化的效果。
 
 ```sh
-python tools/compare.py --polynomial on --report results/public.json
-python tools/compare.py --loops infer --infer-contracts --report results/auto-public.json
-python tools/compare.py --loops infer --infer-contracts --extra --report results/auto-extra.json
-python tools/compare.py --polynomial compare --loops verify --extra --report results/poly-loops.json
+python tools/compare.py --overflow --polynomial on --report results/public.json
+python tools/compare.py --overflow --loops infer --infer-contracts --report results/auto-public.json
+python tools/compare.py --overflow --loops infer --infer-contracts --extra --report results/auto-extra.json
+python tools/compare.py --overflow --polynomial on --extra --report results/extra.json
+python tools/compare.py --overflow --polynomial compare --loops verify --extra --report results/poly-loops.json
 ```
 
-用下面的命令检查循环、函数契约、自动推导和 ghost 变量。
+用下面的命令检查循环、函数契约、自动推导、ghost 变量、Java 语义和评测脚本。
 
 ```sh
 python tools/test_loops.py
 python tools/test_contracts.py
 python tools/test_inference.py
 python tools/test_ghosts.py
+python tools/test_semantics.py
+python tools/test_tools.py
 ```
 
-内存有限时可用 `--jobs 1` 串行运行。JSON 报告包含汇总数据和每个程序的 `before`、`after` 查询结果。出现退化或启用扩展后的答案超出预期范围时，对比脚本返回非零退出码。
+内存有限时可用 `--jobs 1` 串行运行。JSON 报告包含构建哈希、饱和预算、每个程序的两侧答案及 `failed_before` 和 `failed_after`。只有符合标准答案上下界的收窄才计入提升。出现退化或启用扩展后的答案越界时，脚本返回非零退出码。
+
+为防止两侧误用相同配置，比较脚本会检查 `_JAVA_OPTIONS`、`JAVA_TOOL_OPTIONS` 和 `JDK_JAVA_OPTIONS`。若其中直接设置了 `-Dpku.*`，请移除对应选项，改用脚本参数。内存和编码设置可以保留。
 
 ## 添加自己的测试
 
@@ -216,6 +265,6 @@ python tools/test_ghosts.py
 
 ## 适用范围与来源
 
-分析器面向 Lab A 的 Java 子集。循环验证支持 `main` 中可唯一定位的简单循环。契约支持方法名唯一、参数均为 `int` 的 `static int` 方法，每个方法可声明一条返回等式。遇到不支持的控制流或超过证明预算时，验证器可能返回 `UNKNOWN`。多项式系数遵循 Java `int` 回绕语义，底层符号分析对未知操作数溢出的处理仍有限制。详见[分析架构与限制](docs/architecture.md)。
+分析器面向 Lab A 的 Java 子集。循环验证支持 `main` 中可唯一定位的简单循环。契约支持方法名唯一、参数均为 `int` 的 `static int` 方法，每个方法可声明一条返回等式。遇到不支持的控制流或超过证明预算时，验证器可能返回 `UNKNOWN`。开启 `--overflow` 后，单点运算模拟 Java `int` 回绕，可能溢出的区间先保留所有符号，再尝试用等式收窄。详见[分析架构与限制](docs/architecture.md)。
 
 设计参考了 Willsey 等人的 [*egg: Fast and Extensible Equality Saturation*](https://doi.org/10.1145/3434304) 和 [egg 源码](https://github.com/egraphs-good/egg)。等式引擎使用 Java 实现。仓库包含 Lab A 求解器、扩展和专项示例，课程框架与评分器由构建脚本单独获取。详见[上游项目和归属说明](docs/upstream.md)。

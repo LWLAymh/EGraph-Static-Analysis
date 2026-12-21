@@ -2,13 +2,15 @@
 
 [简体中文](README_zh.md) · [Quick start](#quick-start) · [Inference](#automatic-inference) · [Ghost variables](#handwritten-ghost-variables) · [Results](#measure-precision) · [Architecture](docs/architecture.md)
 
+[Technical report (PDF)](report.pdf) · [Slides (PDF)](slides.pdf) · [Report in Markdown](docs/technical-report.md) · [Per-query results](docs/experimental-results.csv)
+
 A Java 17 static analyzer that uses **equality graphs (e-graphs)** to improve sign and points-to analysis. It extends Lab A of [sa-lab-handout](https://github.com/Flying2019/sa-lab-handout) and analyzes [Tai-e](https://github.com/pascal-lab/Tai-e) intermediate representation.
 
 A sign analysis can lose track of the fact that two expressions have the same value. For example, if `a` has unknown sign, what can we say about `(a + 7) - (7 + a)`? The e-graph puts the two sums in the same equivalence class. Their difference is **exactly zero**.
 
 The analyzer carries these equalities across assignments, calls and heap reads. It can also **infer loop invariants and recursive function summaries**, or check handwritten annotations with the same equality engine. Proofs use no SMT solver.
 
-On the [75 public A1–A5 programs](#measure-precision), the extended analyzer narrowed **22 of 258 query answers** relative to this project's baseline. Both scored 150/150.
+On 67 targeted sign queries, the baseline matches **11** reference lower bounds. Automatic inference matches **63** and verified handwritten annotations match **64** under the default arithmetic settings. [See the full comparison](#measure-precision).
 
 ## Quick start
 
@@ -21,9 +23,9 @@ python tools/build.py
 python tools/compare.py --case experiments/a1/Identities.java
 ```
 
-The [build script](tools/build.py) exports a [pinned course revision](docs/upstream.md) into `build/handout/` and builds the analyzer with the bundled Gradle wrapper. The first build needs GitHub and Gradle dependency access. Edit Java files under `src/` and rebuild after changes. The files under `build/` are generated.
+The [build script](tools/build.py) exports a [pinned course revision](docs/upstream.md) into `build/handout/` and builds the analyzer with the bundled Gradle wrapper. The first build needs GitHub and Gradle dependency access. Edit Java files under `src/` and rebuild after changes. The files under `build/` are generated. Comparisons check the source, framework and JAR hashes. If the artifact is stale, rerun `python tools/build.py --offline`.
 
-[Identities.java](experiments/a1/Identities.java) starts with `a = args.length - 4`, `b = a + 7` and `c = 7 + a`. All seven queries improve. Here are the first three.
+[Identities.java](experiments/a1/Identities.java) starts with `a = args.length - 4`, `b = a + 7` and `c = 7 + a`. Six queries improve. The interval analysis already proves that query 7, `a % -1`, is zero. Here are the first three.
 
 | Query | Without e-graph | With e-graph | Reason |
 | --- | --- | --- | --- |
@@ -59,7 +61,7 @@ Use `python tools/build.py --source ../sa-lab-handout` to read the pinned commit
 [Compose.java](experiments/inference/a2/Compose.java) has no annotations. Its loop increments `a` and decrements `b`. Its recursive function `twice(n)` adds two per call until `n == 0`. Run both analyses together.
 
 ```sh
-python tools/compare.py --loops infer --infer-contracts --case experiments/inference/a2/Compose.java
+python tools/compare.py --polynomial on --loops infer --infer-contracts --case experiments/inference/a2/Compose.java
 ```
 
 | Expression | Inferred fact | Before → After |
@@ -67,6 +69,14 @@ python tools/compare.py --loops infer --infer-contracts --case experiments/infer
 | `balance = a + b` | `a + b == 0` holds at the loop header. | `+-0` → `0` |
 | `error = twice(n) - 2*n` | `twice` returns `2*n` on normal return. | `+-0` → `0` |
 | `balance + error` | Both results are zero. | `+-0` → `0` |
+
+The manual run supplies a [loop invariant](docs/examples/Compose.inv) and a [function contract](docs/examples/Compose.spec) separately. Run the verifier on the same program with both annotations.
+
+```sh
+python tools/compare.py --case experiments/inference/a2/Compose.java --polynomial on --loops verify --hints docs/examples/Compose.inv --contracts --spec docs/examples/Compose.spec
+```
+
+In both runs, `before failed expected bounds` refers to the baseline. Check `failed_after: 0` and the three zeros in the After column to confirm the proof succeeded.
 
 **Loops.** Each candidate gets a fresh e-graph. The verifier checks every entry path, then assumes only that candidate and checks every path back to the header, including `continue`. A `break` keeps its own exit state.
 
@@ -101,7 +111,7 @@ while (n > 0) {
 ```
 
 ```sh
-python tools/compare.py --loops verify --case experiments/ghosts/a1/GhostSquares.java
+python tools/compare.py --polynomial on --loops verify --case experiments/ghosts/a1/GhostSquares.java
 ```
 
 After one iteration, `x' = 2*k + 2` and `y' = k*k + 2*k + 1`. Both equations hold for `k' = k + 1`. At the normal exit, the analyzer can prove `x*x == 4*y` without knowing `k`. This rules out the branch that assigns `-1` and narrows the query to `+`.
@@ -137,6 +147,7 @@ For [mutual recursion](experiments/contracts/a2/MutualRec.java), the verifier ch
 | --- | --- |
 | `INFERRED` | An automatically generated candidate passed verification. |
 | `SATURATION_LIMIT` | Rewriting reached its budget. Proved equalities remain available. |
+| `GRAPH_LIMIT` | The graph reached 1,024 binary nodes. Direct simplifications such as `x-x` still work. |
 | `VERIFIED` | The verifier discharged the proof obligations. Each call still needs to satisfy its preconditions. |
 | `UNKNOWN` | A proof is blocked. The analyzer ignores that annotation and reports the first unresolved goal or reason. |
 | `SKIPPED` | A call in `main` could not use a verified contract. The ordinary worklist result remains available. |
@@ -148,6 +159,19 @@ INVARIANT 11 UNKNOWN preservation | candidate [a - b == 0] | goal b@head + 1 == 
 ```
 
 After one step the difference changes by 2. The diagnostic shows the symbolic obligation. The verifier does not search for concrete inputs or use an SMT solver.
+
+## Integer overflow
+
+Arithmetic defaults to mathematical integers. Pass `--overflow` (or `--overflow on`) to model Java 32-bit `int` wraparound. Omitting the option is equivalent to `--overflow off`. Both runs in a comparison share this setting, recorded as `metadata.overflow`. When launching Java directly, put `-Dpku.overflow=true` before `-jar`.
+
+```sh
+python tools/compare.py --case build/handout/tests/a1/ReuseAfterKill.java --report results/math.json
+python tools/compare.py --case build/handout/tests/a1/ReuseAfterKill.java --overflow --report results/java.json
+```
+
+Check `after` → `a1-ReuseAfterKill` → `rows` → `1`. The square `x*x` gives `+0` by default and `+-0` with wraparound because `46341 * 46341` can become negative. Enable `--overflow` when reasoning about actual Java execution.
+
+The option applies to the baseline, both equality engines, loop invariants and function contracts. Division still truncates toward zero and explicit narrowing casts keep their Java semantics. Expressions already folded by `javac` appear as literals in the IR. For mode-specific answers, put `Example.overflow.out` next to `Example.out`. The wraparound run prefers the former when present.
 
 ## Choose the equality engine
 
@@ -161,37 +185,62 @@ Both engines use canonical operand ordering, congruence closure, constant foldin
 
 ## Measure precision
 
+### Exact matches on sign queries
+
+The [report](report.pdf) and [slides](slides.pdf) cover 43 public programs and 26 examples written for this project. Each `testSign` query counts once. For an expected range `L .. U`, an exact match means the answer equals `L`. The course grader also accepts answers between `L` and `U`. Points-to queries are excluded.
+
+| Configuration | Public, default | Targeted, default | Public, Java `int` | Targeted, Java `int` |
+| --- | ---: | ---: | ---: | ---: |
+| Baseline | 118/122 | 11/67 | 117/122 | 10/67 |
+| Pure e-graph | 122/122 | 35/67 | 121/122 | 34/67 |
+| Polynomial optimization | 122/122 | 42/67 | 121/122 | 42/67 |
+| Polynomial + inferred invariants and contracts | 122/122 | 63/67 | 121/122 | 63/67 |
+| Polynomial + verified handwritten annotations | 122/122 | 64/67 | 121/122 | 64/67 |
+
+The default uses mathematical integers. With `--overflow`, `ReuseAfterKill` query 1 needs to allow negative squares, and `AlgebraGuards` query 5 has a different reference answer. See [the results for every query](docs/experimental-results.csv) and [the breakdown by test group](docs/technical-report.md#4-evaluation).
+
+On the targeted examples, automatic inference adds 21 exact answers over polynomial optimization alone. In [Compose](#automatic-inference), the analyzer proves both `a + b == 0` and `twice(n) == 2*n`. All three queries become `0`. The extra match in the handwritten run comes from [GhostSquares](#handwritten-ghost-variables), where a ghost counter records the number of iterations.
+
+### Pairwise comparisons including points-to queries
+
+The measurements below use Java `int` wraparound. Pass `--overflow` to reproduce them.
+
 The comparison tool compiles each program once and runs two JVMs. An answer improves if the possible signs or allocation labels form a **strict subset** of the earlier answer. A wider or incomparable set counts as a regression. The course grader accepts ranges, so precision can improve even when both runs get full marks.
 
 | Suite | Before → After | Queries | Narrower | Regressions |
 | --- | --- | ---: | ---: | ---: |
-| Public A1–A5 | Baseline → e-graph with polynomial optimization | 258 | 20 | 0 |
-| Public A1–A5 | Pure e-graph → add automatic inference | 258 | 2 | 0 |
-| Public A1–A5 | Baseline → pure e-graph with automatic inference | 258 | **22** | 0 |
+| Public A1–A5 | Baseline → e-graph with polynomial optimization | 258 | 4 | 0 |
+| Public A1–A5 | Pure e-graph → add automatic inference | 258 | 1 | 0 |
+| Public A1–A5 | Baseline → pure e-graph with automatic inference | 258 | **5** | 0 |
 | 15 loop and function examples | Pure e-graph → add automatic inference | 19 | **16** | 0 |
-| 23 focused examples | Pure → polynomial, with matching verification settings | 61 | 10 | 0 |
+| 8 expression, call and heap examples | Baseline → e-graph with polynomial optimization | 42 | 31 | 0 |
 
-The baseline is this project's joint solver with the e-graph disabled. The 22-query result compares the baseline and final answers directly. In `LoopAllocation`, inference discovers `i in {0,1,2}`. Queries 2 and 3 both shrink from `{1,2}` to `{2}`. The focused suites overlap and should be read separately. [Measurements and reproduction details](docs/evaluation.md) · [Inference results](docs/inference.md#实测结果)
+Both versions scored 150/150 on the public programs. The baseline disables the e-graph and keeps the interval domain, singleton arithmetic and small-loop partitions. These features improve the baseline itself, so the table compares query answers again with the same build. In `LoopAllocation`, inference discovers `i in {0,1,2}`. Query 2 shrinks from `{1,2}` to `{2}`. The focused suites overlap and should be read separately. [Measurements and reproduction details](docs/evaluation.md) · [Inference results](docs/inference.md#实测结果)
 
 The first two commands below save the baseline under `public.json` → `before` and the final answers under `auto-public.json` → `after`. The third command runs the 15 focused programs. With `--polynomial compare`, the last command isolates the effect of polynomial optimization on verified loops.
 
 ```sh
-python tools/compare.py --polynomial on --report results/public.json
-python tools/compare.py --loops infer --infer-contracts --report results/auto-public.json
-python tools/compare.py --loops infer --infer-contracts --extra --report results/auto-extra.json
-python tools/compare.py --polynomial compare --loops verify --extra --report results/poly-loops.json
+python tools/compare.py --overflow --polynomial on --report results/public.json
+python tools/compare.py --overflow --loops infer --infer-contracts --report results/auto-public.json
+python tools/compare.py --overflow --loops infer --infer-contracts --extra --report results/auto-extra.json
+python tools/compare.py --overflow --polynomial on --extra --report results/extra.json
+python tools/compare.py --overflow --polynomial compare --loops verify --extra --report results/poly-loops.json
 ```
 
-Run the regression tests for loops, contracts, inference and ghosts.
+Run the regression tests for loops, contracts, inference, ghosts, Java semantics and the comparison tools.
 
 ```sh
 python tools/test_loops.py
 python tools/test_contracts.py
 python tools/test_inference.py
 python tools/test_ghosts.py
+python tools/test_semantics.py
+python tools/test_tools.py
 ```
 
-Use `--jobs 1` to reduce memory use. Each JSON report contains a summary and per-program `before` and `after` answers. The comparison exits with a nonzero status on a regression or a failed expected bound.
+Use `--jobs 1` to reduce memory use. Each JSON report includes build hashes, saturation budgets, paired answers, `failed_before` and `failed_after`. Only a narrower answer within the expected bounds counts as an improvement. A regression or a failed bound in the enabled run gives a nonzero exit code.
+
+The comparison tool checks `_JAVA_OPTIONS`, `JAVA_TOOL_OPTIONS` and `JDK_JAVA_OPTIONS` for explicit `-Dpku.*` settings that could override the two configurations. Remove those settings and pass the intended options to the comparison tool. Memory and encoding flags can stay in place.
 
 ## Add a case
 
@@ -216,6 +265,6 @@ Use `--jobs 1` to reduce memory use. Each JSON report contains a summary and per
 
 ## Scope and credits
 
-The analyzer targets the Lab A subset of Java. Loop verification handles simple loops in `main`. Contracts currently cover uniquely named `static int` methods with `int` parameters and one return equality. The verifier can return `UNKNOWN` for unsupported control flow or exhausted budgets. Polynomial coefficients wrap like Java `int`, while the underlying sign analysis has limited support for overflow on unknown operands. See the [architecture and limits](docs/architecture.md).
+The analyzer targets the Lab A subset of Java. Loop verification handles simple loops in `main`. Contracts currently cover uniquely named `static int` methods with `int` parameters and one return equality. The verifier can return `UNKNOWN` for unsupported control flow or exhausted budgets. With `--overflow`, singleton arithmetic wraps like Java `int`. A possible interval overflow initially allows all signs, which equality proofs may narrow. See the [architecture and limits](docs/architecture.md).
 
 The design draws on Willsey et al., [*egg: Fast and Extensible Equality Saturation*](https://doi.org/10.1145/3434304) and the [egg implementation](https://github.com/egraphs-good/egg). The equality engine is written in Java. The repository contains the Lab A solver, extension and focused examples. The build obtains the course framework and grader separately. See [upstream sources and attribution](docs/upstream.md).

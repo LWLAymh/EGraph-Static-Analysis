@@ -1,0 +1,379 @@
+arithmetic,suite,group,program,query,lower,upper,baseline,egraph,polynomial,inferred,manual
+math,Original,A1,a1-Arithmetic,1,{+},{+},{+},{+},{+},{+},{+}
+math,Original,A1,a1-Arithmetic,2,{-},"{+,-,0}",{-},{-},{-},{-},{-}
+math,Original,A1,a1-BranchBaseline,1,{-},"{+,-,0}",{-},{-},{-},{-},{-}
+math,Original,A1,a1-BranchBaseline,2,{+},"{+,-,0}",{+},{+},{+},{+},{+}
+math,Original,A1,a1-Loop,1,{+},{+},{+},{+},{+},{+},{+}
+math,Original,A1,a1-Loop,2,"{+,0}","{+,0}","{+,0}","{+,0}","{+,0}","{+,0}","{+,0}"
+math,Original,A1,a1-Loop,3,"{+,0}","{+,0}","{+,0}","{+,0}","{+,0}","{+,0}","{+,0}"
+math,Original,A1,a1-LoopBreak,1,{+},"{+,0}",{+},{+},{+},{+},{+}
+math,Original,A1,a1-LoopBreak,2,"{+,0}","{+,0}","{+,0}","{+,0}","{+,0}","{+,0}","{+,0}"
+math,Original,A1,a1-LoopBreak,3,{0},"{+,-,0}","{+,-,0}",{0},{0},{0},{0}
+math,Original,A1,a1-LoopContinue,1,{+},"{+,0}",{+},{+},{+},{+},{+}
+math,Original,A1,a1-LoopContinue,2,"{-,0}","{-,0}","{-,0}","{-,0}","{-,0}","{-,0}","{-,0}"
+math,Original,A1,a1-LoopContinue,3,{0},"{+,-,0}","{+,-,0}",{0},{0},{0},{0}
+math,Original,A1,a1-LoopExitReset,1,{0},{0},{0},{0},{0},{0},{0}
+math,Original,A1,a1-LoopExitReset,2,"{+,0}","{+,0}","{+,0}","{+,0}","{+,0}","{+,0}","{+,0}"
+math,Original,A1,a1-LoopNegative,1,{+},{+},{+},{+},{+},{+},{+}
+math,Original,A1,a1-LoopNegative,2,"{-,0}","{-,0}","{-,0}","{-,0}","{-,0}","{-,0}","{-,0}"
+math,Original,A1,a1-LoopNegative,3,"{+,0}","{+,0}","{+,0}","{+,0}","{+,0}","{+,0}","{+,0}"
+math,Original,A1,a1-Merge,1,"{+,0}","{+,0}","{+,0}","{+,0}","{+,0}","{+,0}","{+,0}"
+math,Original,A1,a1-Merge,2,"{-,0}","{-,0}","{-,0}","{-,0}","{-,0}","{-,0}","{-,0}"
+math,Original,A1,a1-NegativeDivision,1,{-},"{-,0}",{-},{-},{-},{-},{-}
+math,Original,A1,a1-NegativeDivision,2,{-},"{-,0}",{-},{-},{-},{-},{-}
+math,Original,A1,a1-NegativeDivision,3,{0},"{-,0}",{0},{0},{0},{0},{0}
+math,Original,A1,a1-NestedControl,1,{+},"{+,0}",{+},{+},{+},{+},{+}
+math,Original,A1,a1-NestedControl,2,"{+,0}","{+,0}","{+,0}","{+,0}","{+,0}","{+,0}","{+,0}"
+math,Original,A1,a1-NestedControl,3,"{-,0}","{-,0}","{-,0}","{-,0}","{-,0}","{-,0}","{-,0}"
+math,Original,A1,a1-NestedControl,4,{0},"{+,-,0}","{+,-,0}",{0},{0},{0},{0}
+math,Original,A1,a1-NestedControlNegative,1,{+},"{+,0}",{+},{+},{+},{+},{+}
+math,Original,A1,a1-NestedControlNegative,2,"{-,0}","{-,0}","{-,0}","{-,0}","{-,0}","{-,0}","{-,0}"
+math,Original,A1,a1-NestedControlNegative,3,"{-,0}","{-,0}","{-,0}","{-,0}","{-,0}","{-,0}","{-,0}"
+math,Original,A1,a1-NestedControlNegative,4,{0},"{+,-,0}","{+,-,0}",{0},{0},{0},{0}
+math,Original,A1,a1-Operators,1,{-},{-},{-},{-},{-},{-},{-}
+math,Original,A1,a1-Operators,2,{-},{-},{-},{-},{-},{-},{-}
+math,Original,A1,a1-Operators,3,{0},"{-,0}",{0},{0},{0},{0},{0}
+math,Original,A1,a1-Operators,4,{-},"{-,0}",{-},{-},{-},{-},{-}
+math,Original,A1,a1-Operators,5,{0},"{+,-,0}",{0},{0},{0},{0},{0}
+math,Original,A1,a1-Operators,6,{0},{0},{0},{0},{0},{0},{0}
+math,Original,A1,a1-OperatorsReverse,1,{-},{-},{-},{-},{-},{-},{-}
+math,Original,A1,a1-OperatorsReverse,2,{0},"{+,-,0}",{0},{0},{0},{0},{0}
+math,Original,A1,a1-OperatorsReverse,3,{-},{-},{-},{-},{-},{-},{-}
+math,Original,A1,a1-OperatorsReverse,4,{0},{0},{0},{0},{0},{0},{0}
+math,Original,A1,a1-OperatorsReverse,5,{0},"{-,0}",{0},{0},{0},{0},{0}
+math,Original,A1,a1-OperatorsReverse,6,{-},"{-,0}",{-},{-},{-},{-},{-}
+math,Original,A1,a1-ReuseAfterKill,1,"{+,0}","{+,-,0}","{+,0}","{+,0}","{+,0}","{+,0}","{+,0}"
+math,Original,A1,a1-ReuseAfterKill,2,{0},{0},{0},{0},{0},{0},{0}
+math,Original,A1,a1-ReuseAfterKill,3,{-},"{+,-,0}",{-},{-},{-},{-},{-}
+math,Original,A1,a1-SixSigns,1,{+},{+},{+},{+},{+},{+},{+}
+math,Original,A1,a1-SixSigns,2,{-},{-},{-},{-},{-},{-},{-}
+math,Original,A1,a1-SixSigns,3,{0},{0},{0},{0},{0},{0},{0}
+math,Original,A1,a1-SixSigns,4,"{+,0}","{+,0}","{+,0}","{+,0}","{+,0}","{+,0}","{+,0}"
+math,Original,A1,a1-SixSigns,5,"{-,0}","{-,0}","{-,0}","{-,0}","{-,0}","{-,0}","{-,0}"
+math,Original,A1,a1-SixSigns,6,"{+,-,0}","{+,-,0}","{+,-,0}","{+,-,0}","{+,-,0}","{+,-,0}","{+,-,0}"
+math,Original,A2,a2-CallRoutes,1,{+},{+},{+},{+},{+},{+},{+}
+math,Original,A2,a2-CallRoutes,2,{0},{0},{0},{0},{0},{0},{0}
+math,Original,A2,a2-CallRoutes,3,{+},{+},{+},{+},{+},{+},{+}
+math,Original,A2,a2-CallerArgumentOrder,1,{-},{-},{-},{-},{-},{-},{-}
+math,Original,A2,a2-MultiCaller,1,"{-,0}","{-,0}","{-,0}","{-,0}","{-,0}","{-,0}","{-,0}"
+math,Original,A2,a2-MultiCaller,2,{+},{+},{+},{+},{+},{+},{+}
+math,Original,A2,a2-MultiFile,1,{-},{-},{-},{-},{-},{-},{-}
+math,Original,A2,a2-NestedCallResult,1,{+},{+},{+},{+},{+},{+},{+}
+math,Original,A2,a2-QueryInCallee,1,"{-,0}","{-,0}","{-,0}","{-,0}","{-,0}","{-,0}","{-,0}"
+math,Original,A2,a2-QueryInCallee,3,{+},{+},{+},{+},{+},{+},{+}
+math,Original,A2,a2-QueryInCallee,4,{0},{0},{0},{0},{0},{0},{0}
+math,Original,A2,a2-QueryInCallee,5,{+},{+},{+},{+},{+},{+},{+}
+math,Original,A2,a2-Recursive,1,{+},{+},{+},{+},{+},{+},{+}
+math,Original,A2,a2-RecursiveCallRoutes,3,{0},{0},{0},{0},{0},{0},{0}
+math,Original,A2,a2-RecursiveCallRoutes,4,{+},{+},{+},{+},{+},{+},{+}
+math,Original,A2,a2-RecursiveCallRoutes,5,{-},{-},{-},{-},{-},{-},{-}
+math,Original,A2,a2-RecursiveCallRoutes,6,{0},{0},{0},{0},{0},{0},{0}
+math,Original,A2,a2-RecursiveOrder,1,{-},{-},{-},{-},{-},{-},{-}
+math,Original,A2,a2-RecursiveOrder,2,"{+,0}","{+,0}","{+,0}","{+,0}","{+,0}","{+,0}","{+,0}"
+math,Original,A2,a2-RecursiveResult,1,{0},{0},{0},{0},{0},{0},{0}
+math,Original,A2,a2-RecursiveResult,2,{+},{+},{+},{+},{+},{+},{+}
+math,Original,A2,a2-StaticReturns,1,{-},{-},{-},{-},{-},{-},{-}
+math,Original,A2,a2-StaticReturns,2,{0},{0},{0},{0},{0},{0},{0}
+math,Original,A2,a2-StaticReturns,3,{0},{0},{0},{0},{0},{0},{0}
+math,Original,A2,a2-StaticReturns,5,{+},{+},{+},{+},{+},{+},{+}
+math,Original,A2,a2-StaticReturns,6,"{-,0}","{-,0}","{-,0}","{-,0}","{-,0}","{-,0}","{-,0}"
+math,Original,A2,a2-StaticReturns,7,"{-,0}","{-,0}","{-,0}","{-,0}","{-,0}","{-,0}","{-,0}"
+math,Original,A2,a2-StaticReturns,8,"{-,0}","{-,0}","{-,0}","{-,0}","{-,0}","{-,0}","{-,0}"
+math,Original,A2,a2-StaticReturns,9,{0},{0},{0},{0},{0},{0},{0}
+math,Original,A2,a2-VariableJoin,1,{-},{-},{-},{-},{-},{-},{-}
+math,Original,A2,a2-VariableJoin,2,{+},{+},{+},{+},{+},{+},{+}
+math,Original,A2,a2-VariableJoin,3,{0},{0},{0},{0},{0},{0},{0}
+math,Original,A2,a2-VariableJoin,4,"{-,0}","{-,0}","{-,0}","{-,0}","{-,0}","{-,0}","{-,0}"
+math,Original,A2,a2-VariableNegation,1,{-},{-},{-},{-},{-},{-},{-}
+math,Original,A2,a2-VariableNegation,2,{-},{-},{-},{-},{-},{-},{-}
+math,Original,A2,a2-VariableNegation,3,{+},{+},{+},{+},{+},{+},{+}
+math,Original,A2,a2-VariableNegation,4,{+},{+},{+},{+},{+},{+},{+}
+math,Original,A2,a2-VariableOrder,1,{-},{-},{-},{-},{-},{-},{-}
+math,Original,A2,a2-VariableOrder,2,{-},{-},{-},{-},{-},{-},{-}
+math,Original,A2,a2-VoidSideQuery,1,{+},{+},{+},{+},{+},{+},{+}
+math,Original,A2,a2-VoidSideQuery,2,{+},{+},{+},{+},{+},{+},{+}
+math,Original,A5,a5-AliasBranch,2,{+},{+},{+},{+},{+},{+},{+}
+math,Original,A5,a5-ArrayOwners,1,{+},{+},{+},{+},{+},{+},{+}
+math,Original,A5,a5-ArrayOwners,2,{-},{-},{-},{-},{-},{-},{-}
+math,Original,A5,a5-BranchNegative,1,"{+,-,0}","{+,-,0}","{+,-,0}","{+,-,0}","{+,-,0}","{+,-,0}","{+,-,0}"
+math,Original,A5,a5-BranchNegative,2,"{+,0}","{+,-,0}","{+,0}","{+,0}","{+,0}","{+,0}","{+,0}"
+math,Original,A5,a5-BranchNegative,3,{-},{-},{-},{-},{-},{-},{-}
+math,Original,A5,a5-BranchNegative,4,{0},"{-,0}",{0},{0},{0},{0},{0}
+math,Original,A5,a5-BranchPointer,1,{+},{+},{+},{+},{+},{+},{+}
+math,Original,A5,a5-BranchPointer,2,"{-,0}","{-,0}","{-,0}","{-,0}","{-,0}","{-,0}","{-,0}"
+math,Original,A5,a5-BranchPointer,3,{-},{-},{-},{-},{-},{-},{-}
+math,Original,A5,a5-BranchPointer,4,{0},{0},{0},{0},{0},{0},{0}
+math,Original,A5,a5-BranchPointer,6,"{-,0}","{-,0}","{-,0}","{-,0}","{-,0}","{-,0}","{-,0}"
+math,Original,A5,a5-CallReads,1,{+},{+},{+},{+},{+},{+},{+}
+math,Original,A5,a5-CallReads,2,{-},{-},{-},{-},{-},{-},{-}
+math,Original,A5,a5-FieldFeedback,1,{+},{+},{+},{+},{+},{+},{+}
+math,Original,A5,a5-FieldSigns,1,{+},{+},{+},{+},{+},{+},{+}
+math,Original,A5,a5-FieldSigns,2,{-},{-},{-},{-},{-},{-},{-}
+math,Original,A5,a5-FieldSigns,3,{0},{0},{0},{0},{0},{0},{0}
+math,Original,A5,a5-IntegerDispatch,1,{-},"{+,-,0}",{-},{-},{-},{-},{-}
+math,Original,A5,a5-IntegerDispatch,2,{+},{+},{+},{+},{+},{+},{+}
+math,Original,A5,a5-IntegerDispatch,3,{-},{-},{-},{-},{-},{-},{-}
+math,Original,A5,a5-LateIntegerWrite,1,{+},"{+,-,0}",{+},{+},{+},{+},{+}
+math,Original,A5,a5-LateIntegerWrite,3,{-},{-},{-},{-},{-},{-},{-}
+math,Original,A5,a5-NestedOwner,1,{+},{+},{+},{+},{+},{+},{+}
+math,Original,A5,a5-NestedOwner,2,{-},{-},{-},{-},{-},{-},{-}
+math,Original,A5,a5-ReferenceRoute,1,{+},{+},{+},{+},{+},{+},{+}
+math,Original,A5,a5-ResultSlots,3,{0},{0},{0},{0},{0},{0},{0}
+math,Original,A5,a5-WriteThroughAlias,1,{-},"{-,0}",{-},{-},{-},{-},{-}
+math,Original,A5,a5-WriteThroughAlias,2,{+},"{+,0}",{+},{+},{+},{+},{+}
+math,Targeted,Basic equalities,a1-Algebra,1,{0},{0},"{+,-,0}",{0},{0},{0},{0}
+math,Targeted,Basic equalities,a1-Algebra,2,{0},{0},"{+,-,0}",{0},{0},{0},{0}
+math,Targeted,Basic equalities,a1-Algebra,3,{0},{0},"{+,-,0}",{0},{0},{0},{0}
+math,Targeted,Basic equalities,a1-Algebra,4,{0},{0},"{+,-,0}",{0},{0},{0},{0}
+math,Targeted,Basic equalities,a1-Algebra,5,{0},{0},"{+,-,0}","{+,-,0}",{0},{0},{0}
+math,Targeted,Basic equalities,a1-Algebra,6,{0},{0},"{+,-,0}","{+,-,0}",{0},{0},{0}
+math,Targeted,Basic equalities,a1-Algebra,7,{0},{0},"{+,-,0}","{+,-,0}",{0},{0},{0}
+math,Targeted,Basic equalities,a1-Algebra,8,{0},{0},"{+,-,0}","{+,-,0}",{0},{0},{0}
+math,Targeted,Basic equalities,a1-Algebra,9,{0},{0},"{+,-,0}","{+,-,0}",{0},{0},{0}
+math,Targeted,Basic equalities,a1-Algebra,10,{0},{0},"{+,-,0}",{0},{0},{0},{0}
+math,Targeted,Basic equalities,a1-Algebra,11,{0},{0},"{+,-,0}","{+,-,0}",{0},{0},{0}
+math,Targeted,Basic equalities,a1-Algebra,12,{+},{+},"{+,-,0}","{+,-,0}",{+},{+},{+}
+math,Targeted,Basic equalities,a1-AlgebraGuards,1,"{+,-,0}","{+,-,0}","{+,-,0}","{+,-,0}","{+,-,0}","{+,-,0}","{+,-,0}"
+math,Targeted,Basic equalities,a1-AlgebraGuards,2,"{+,-,0}","{+,-,0}","{+,-,0}","{+,-,0}","{+,-,0}","{+,-,0}","{+,-,0}"
+math,Targeted,Basic equalities,a1-AlgebraGuards,3,"{+,-,0}","{+,-,0}","{+,-,0}","{+,-,0}","{+,-,0}","{+,-,0}","{+,-,0}"
+math,Targeted,Basic equalities,a1-AlgebraGuards,4,"{+,-,0}","{+,-,0}","{+,-,0}","{+,-,0}","{+,-,0}","{+,-,0}","{+,-,0}"
+math,Targeted,Basic equalities,a1-AlgebraGuards,5,"{+,-,0}","{+,-,0}","{+,-,0}","{+,-,0}","{+,-,0}","{+,-,0}","{+,-,0}"
+math,Targeted,Basic equalities,a1-AlgebraGuards,6,{0},{0},"{+,-,0}",{0},{0},{0},{0}
+math,Targeted,Basic equalities,a1-BranchFacts,1,{0},{0},{0},{0},{0},{0},{0}
+math,Targeted,Basic equalities,a1-BranchFacts,2,"{+,-,0}","{+,-,0}","{+,-,0}","{+,-,0}","{+,-,0}","{+,-,0}","{+,-,0}"
+math,Targeted,Basic equalities,a1-BranchFacts,3,"{+,0}","{+,-,0}","{+,-,0}","{+,-,0}","{+,-,0}","{+,-,0}","{+,-,0}"
+math,Targeted,Basic equalities,a1-BranchFacts,4,{0},{0},"{+,-,0}",{0},{0},{0},{0}
+math,Targeted,Basic equalities,a1-DivGuard,1,{+},{+},"{+,-,0}",{+},{+},{+},{+}
+math,Targeted,Basic equalities,a1-DivGuard,2,{0},{0},"{+,-,0}",{0},{0},{0},{0}
+math,Targeted,Basic equalities,a1-DivGuard,3,{-},{-},{-},{-},{-},{-},{-}
+math,Targeted,Basic equalities,a1-DivGuard,4,{-},{-},{-},{-},{-},{-},{-}
+math,Targeted,Basic equalities,a1-Identities,1,{0},{0},"{+,-,0}",{0},{0},{0},{0}
+math,Targeted,Basic equalities,a1-Identities,2,{0},{0},"{+,-,0}",{0},{0},{0},{0}
+math,Targeted,Basic equalities,a1-Identities,3,{+},{+},"{+,-,0}",{+},{+},{+},{+}
+math,Targeted,Basic equalities,a1-Identities,4,{0},{0},"{+,-,0}",{0},{0},{0},{0}
+math,Targeted,Basic equalities,a1-Identities,5,{0},{0},"{+,-,0}",{0},{0},{0},{0}
+math,Targeted,Basic equalities,a1-Identities,6,{0},{0},"{+,-,0}",{0},{0},{0},{0}
+math,Targeted,Basic equalities,a1-Identities,7,{0},{0},{0},{0},{0},{0},{0}
+math,Targeted,Basic equalities,a1-Versions,1,{+},{+},"{+,-,0}",{+},{+},{+},{+}
+math,Targeted,Basic equalities,a1-Versions,2,"{+,0}","{+,-,0}","{+,-,0}","{+,-,0}","{+,-,0}","{+,-,0}","{+,-,0}"
+math,Targeted,Basic equalities,a1-Versions,3,{0},{0},"{+,-,0}",{0},{0},{0},{0}
+math,Targeted,Basic equalities,a2-AcrossCalls,1,{+},{+},"{+,-,0}",{+},{+},{+},{+}
+math,Targeted,Basic equalities,a2-AcrossCalls,2,{0},{0},"{+,-,0}",{0},{0},{0},{0}
+math,Targeted,Basic equalities,a2-AcrossCalls,3,{+},{+},"{+,-,0}",{+},{+},{+},{+}
+math,Targeted,Basic equalities,a5-HeapValues,1,{0},{0},"{+,-,0}",{0},{0},{0},{0}
+math,Targeted,Basic equalities,a5-HeapValues,2,{+},{+},"{+,-,0}",{+},{+},{+},{+}
+math,Targeted,Basic equalities,a5-HeapValues,3,{0},{0},"{+,-,0}",{0},{0},{0},{0}
+math,Targeted,Loops,a1-Balance,1,{0},{0},"{+,-,0}","{+,-,0}","{+,-,0}",{0},{0}
+math,Targeted,Loops,a1-Balance,2,{+},{+},"{+,-,0}","{+,-,0}","{+,-,0}",{+},{+}
+math,Targeted,Loops,a1-BalanceBranch,1,{+},{+},"{+,-,0}","{+,-,0}","{+,-,0}",{+},{+}
+math,Targeted,Loops,a1-BreakBalance,1,"{+,0}","{+,-,0}","{+,-,0}","{+,-,0}","{+,-,0}","{+,-,0}","{+,-,0}"
+math,Targeted,Loops,a1-ContinueBalance,1,{0},{0},"{+,-,0}","{+,-,0}","{+,-,0}",{0},{0}
+math,Targeted,Loops,a1-ContinueBalance,2,{+},{+},"{+,-,0}","{+,-,0}","{+,-,0}",{+},{+}
+math,Targeted,Loops,a1-HiddenSteps,1,{0},{0},"{+,-,0}","{+,-,0}","{+,-,0}",{0},{0}
+math,Targeted,Loops,a1-OddFactor,1,{0},{0},"{+,-,0}","{+,-,0}","{+,-,0}",{0},{0}
+math,Targeted,Loops,a1-Offsets,1,{0},{0},"{+,-,0}","{+,-,0}","{+,-,0}",{0},{0}
+math,Targeted,Loops,a1-Radius,1,{0},{0},"{+,-,0}","{+,-,0}","{+,-,0}",{0},{0}
+math,Targeted,Loops,a1-Scaling,1,{0},{0},"{+,-,0}","{+,-,0}","{+,-,0}",{0},{0}
+math,Targeted,Loops,a1-SharedFactor,1,{0},{0},"{+,-,0}","{+,-,0}","{+,-,0}",{0},{0}
+math,Targeted,Loops,a1-Squares,1,{0},{0},"{+,-,0}","{+,-,0}","{+,-,0}",{0},{0}
+math,Targeted,Contracts,a2-Accumulator,1,{0},{0},"{+,-,0}","{+,-,0}","{+,-,0}",{0},{0}
+math,Targeted,Contracts,a2-DoubleRec,1,{0},{0},"{+,-,0}","{+,-,0}","{+,-,0}",{0},{0}
+math,Targeted,Contracts,a2-Guarded,1,{0},{0},"{+,-,0}",{0},{0},{0},{0}
+math,Targeted,Contracts,a2-Guarded,2,{+},{+},{+},{+},{+},{+},{+}
+math,Targeted,Contracts,a2-MutualRec,1,{+},{+},"{+,-,0}","{+,-,0}","{+,-,0}",{+},{+}
+math,Targeted,Contracts,a2-MutualRec,2,{0},{0},"{+,-,0}","{+,-,0}","{+,-,0}",{0},{0}
+math,Targeted,Ghost variables,a1-GhostSquares,1,{+},{+},"{+,-,0}","{+,-,0}","{+,-,0}","{+,-,0}",{+}
+math,Targeted,Ghost variables,a1-GhostSteps,1,{0},{0},"{+,-,0}","{+,-,0}","{+,-,0}",{0},{0}
+math,Targeted,Ghost variables,a1-GhostSteps,2,{+},{+},"{+,-,0}","{+,-,0}","{+,-,0}",{+},{+}
+math,Targeted,Compose,a2-Compose,1,{0},{0},"{+,-,0}","{+,-,0}","{+,-,0}",{0},{0}
+math,Targeted,Compose,a2-Compose,2,{0},{0},"{+,-,0}","{+,-,0}","{+,-,0}",{0},{0}
+math,Targeted,Compose,a2-Compose,3,{0},{0},"{+,-,0}","{+,-,0}","{+,-,0}",{0},{0}
+java,Original,A1,a1-Arithmetic,1,{+},{+},{+},{+},{+},{+},{+}
+java,Original,A1,a1-Arithmetic,2,{-},"{+,-,0}",{-},{-},{-},{-},{-}
+java,Original,A1,a1-BranchBaseline,1,{-},"{+,-,0}",{-},{-},{-},{-},{-}
+java,Original,A1,a1-BranchBaseline,2,{+},"{+,-,0}",{+},{+},{+},{+},{+}
+java,Original,A1,a1-Loop,1,{+},{+},{+},{+},{+},{+},{+}
+java,Original,A1,a1-Loop,2,"{+,0}","{+,0}","{+,0}","{+,0}","{+,0}","{+,0}","{+,0}"
+java,Original,A1,a1-Loop,3,"{+,0}","{+,0}","{+,0}","{+,0}","{+,0}","{+,0}","{+,0}"
+java,Original,A1,a1-LoopBreak,1,{+},"{+,0}",{+},{+},{+},{+},{+}
+java,Original,A1,a1-LoopBreak,2,"{+,0}","{+,0}","{+,0}","{+,0}","{+,0}","{+,0}","{+,0}"
+java,Original,A1,a1-LoopBreak,3,{0},"{+,-,0}","{+,-,0}",{0},{0},{0},{0}
+java,Original,A1,a1-LoopContinue,1,{+},"{+,0}",{+},{+},{+},{+},{+}
+java,Original,A1,a1-LoopContinue,2,"{-,0}","{-,0}","{-,0}","{-,0}","{-,0}","{-,0}","{-,0}"
+java,Original,A1,a1-LoopContinue,3,{0},"{+,-,0}","{+,-,0}",{0},{0},{0},{0}
+java,Original,A1,a1-LoopExitReset,1,{0},{0},{0},{0},{0},{0},{0}
+java,Original,A1,a1-LoopExitReset,2,"{+,0}","{+,0}","{+,0}","{+,0}","{+,0}","{+,0}","{+,0}"
+java,Original,A1,a1-LoopNegative,1,{+},{+},{+},{+},{+},{+},{+}
+java,Original,A1,a1-LoopNegative,2,"{-,0}","{-,0}","{-,0}","{-,0}","{-,0}","{-,0}","{-,0}"
+java,Original,A1,a1-LoopNegative,3,"{+,0}","{+,0}","{+,0}","{+,0}","{+,0}","{+,0}","{+,0}"
+java,Original,A1,a1-Merge,1,"{+,0}","{+,0}","{+,0}","{+,0}","{+,0}","{+,0}","{+,0}"
+java,Original,A1,a1-Merge,2,"{-,0}","{-,0}","{-,0}","{-,0}","{-,0}","{-,0}","{-,0}"
+java,Original,A1,a1-NegativeDivision,1,{-},"{-,0}",{-},{-},{-},{-},{-}
+java,Original,A1,a1-NegativeDivision,2,{-},"{-,0}",{-},{-},{-},{-},{-}
+java,Original,A1,a1-NegativeDivision,3,{0},"{-,0}",{0},{0},{0},{0},{0}
+java,Original,A1,a1-NestedControl,1,{+},"{+,0}",{+},{+},{+},{+},{+}
+java,Original,A1,a1-NestedControl,2,"{+,0}","{+,0}","{+,0}","{+,0}","{+,0}","{+,0}","{+,0}"
+java,Original,A1,a1-NestedControl,3,"{-,0}","{-,0}","{-,0}","{-,0}","{-,0}","{-,0}","{-,0}"
+java,Original,A1,a1-NestedControl,4,{0},"{+,-,0}","{+,-,0}",{0},{0},{0},{0}
+java,Original,A1,a1-NestedControlNegative,1,{+},"{+,0}",{+},{+},{+},{+},{+}
+java,Original,A1,a1-NestedControlNegative,2,"{-,0}","{-,0}","{-,0}","{-,0}","{-,0}","{-,0}","{-,0}"
+java,Original,A1,a1-NestedControlNegative,3,"{-,0}","{-,0}","{-,0}","{-,0}","{-,0}","{-,0}","{-,0}"
+java,Original,A1,a1-NestedControlNegative,4,{0},"{+,-,0}","{+,-,0}",{0},{0},{0},{0}
+java,Original,A1,a1-Operators,1,{-},{-},{-},{-},{-},{-},{-}
+java,Original,A1,a1-Operators,2,{-},{-},{-},{-},{-},{-},{-}
+java,Original,A1,a1-Operators,3,{0},"{-,0}",{0},{0},{0},{0},{0}
+java,Original,A1,a1-Operators,4,{-},"{-,0}",{-},{-},{-},{-},{-}
+java,Original,A1,a1-Operators,5,{0},"{+,-,0}",{0},{0},{0},{0},{0}
+java,Original,A1,a1-Operators,6,{0},{0},{0},{0},{0},{0},{0}
+java,Original,A1,a1-OperatorsReverse,1,{-},{-},{-},{-},{-},{-},{-}
+java,Original,A1,a1-OperatorsReverse,2,{0},"{+,-,0}",{0},{0},{0},{0},{0}
+java,Original,A1,a1-OperatorsReverse,3,{-},{-},{-},{-},{-},{-},{-}
+java,Original,A1,a1-OperatorsReverse,4,{0},{0},{0},{0},{0},{0},{0}
+java,Original,A1,a1-OperatorsReverse,5,{0},"{-,0}",{0},{0},{0},{0},{0}
+java,Original,A1,a1-OperatorsReverse,6,{-},"{-,0}",{-},{-},{-},{-},{-}
+java,Original,A1,a1-ReuseAfterKill,1,"{+,0}","{+,-,0}","{+,-,0}","{+,-,0}","{+,-,0}","{+,-,0}","{+,-,0}"
+java,Original,A1,a1-ReuseAfterKill,2,{0},{0},{0},{0},{0},{0},{0}
+java,Original,A1,a1-ReuseAfterKill,3,{-},"{+,-,0}",{-},{-},{-},{-},{-}
+java,Original,A1,a1-SixSigns,1,{+},{+},{+},{+},{+},{+},{+}
+java,Original,A1,a1-SixSigns,2,{-},{-},{-},{-},{-},{-},{-}
+java,Original,A1,a1-SixSigns,3,{0},{0},{0},{0},{0},{0},{0}
+java,Original,A1,a1-SixSigns,4,"{+,0}","{+,0}","{+,0}","{+,0}","{+,0}","{+,0}","{+,0}"
+java,Original,A1,a1-SixSigns,5,"{-,0}","{-,0}","{-,0}","{-,0}","{-,0}","{-,0}","{-,0}"
+java,Original,A1,a1-SixSigns,6,"{+,-,0}","{+,-,0}","{+,-,0}","{+,-,0}","{+,-,0}","{+,-,0}","{+,-,0}"
+java,Original,A2,a2-CallRoutes,1,{+},{+},{+},{+},{+},{+},{+}
+java,Original,A2,a2-CallRoutes,2,{0},{0},{0},{0},{0},{0},{0}
+java,Original,A2,a2-CallRoutes,3,{+},{+},{+},{+},{+},{+},{+}
+java,Original,A2,a2-CallerArgumentOrder,1,{-},{-},{-},{-},{-},{-},{-}
+java,Original,A2,a2-MultiCaller,1,"{-,0}","{-,0}","{-,0}","{-,0}","{-,0}","{-,0}","{-,0}"
+java,Original,A2,a2-MultiCaller,2,{+},{+},{+},{+},{+},{+},{+}
+java,Original,A2,a2-MultiFile,1,{-},{-},{-},{-},{-},{-},{-}
+java,Original,A2,a2-NestedCallResult,1,{+},{+},{+},{+},{+},{+},{+}
+java,Original,A2,a2-QueryInCallee,1,"{-,0}","{-,0}","{-,0}","{-,0}","{-,0}","{-,0}","{-,0}"
+java,Original,A2,a2-QueryInCallee,3,{+},{+},{+},{+},{+},{+},{+}
+java,Original,A2,a2-QueryInCallee,4,{0},{0},{0},{0},{0},{0},{0}
+java,Original,A2,a2-QueryInCallee,5,{+},{+},{+},{+},{+},{+},{+}
+java,Original,A2,a2-Recursive,1,{+},{+},{+},{+},{+},{+},{+}
+java,Original,A2,a2-RecursiveCallRoutes,3,{0},{0},{0},{0},{0},{0},{0}
+java,Original,A2,a2-RecursiveCallRoutes,4,{+},{+},{+},{+},{+},{+},{+}
+java,Original,A2,a2-RecursiveCallRoutes,5,{-},{-},{-},{-},{-},{-},{-}
+java,Original,A2,a2-RecursiveCallRoutes,6,{0},{0},{0},{0},{0},{0},{0}
+java,Original,A2,a2-RecursiveOrder,1,{-},{-},{-},{-},{-},{-},{-}
+java,Original,A2,a2-RecursiveOrder,2,"{+,0}","{+,0}","{+,0}","{+,0}","{+,0}","{+,0}","{+,0}"
+java,Original,A2,a2-RecursiveResult,1,{0},{0},{0},{0},{0},{0},{0}
+java,Original,A2,a2-RecursiveResult,2,{+},{+},{+},{+},{+},{+},{+}
+java,Original,A2,a2-StaticReturns,1,{-},{-},{-},{-},{-},{-},{-}
+java,Original,A2,a2-StaticReturns,2,{0},{0},{0},{0},{0},{0},{0}
+java,Original,A2,a2-StaticReturns,3,{0},{0},{0},{0},{0},{0},{0}
+java,Original,A2,a2-StaticReturns,5,{+},{+},{+},{+},{+},{+},{+}
+java,Original,A2,a2-StaticReturns,6,"{-,0}","{-,0}","{-,0}","{-,0}","{-,0}","{-,0}","{-,0}"
+java,Original,A2,a2-StaticReturns,7,"{-,0}","{-,0}","{-,0}","{-,0}","{-,0}","{-,0}","{-,0}"
+java,Original,A2,a2-StaticReturns,8,"{-,0}","{-,0}","{-,0}","{-,0}","{-,0}","{-,0}","{-,0}"
+java,Original,A2,a2-StaticReturns,9,{0},{0},{0},{0},{0},{0},{0}
+java,Original,A2,a2-VariableJoin,1,{-},{-},{-},{-},{-},{-},{-}
+java,Original,A2,a2-VariableJoin,2,{+},{+},{+},{+},{+},{+},{+}
+java,Original,A2,a2-VariableJoin,3,{0},{0},{0},{0},{0},{0},{0}
+java,Original,A2,a2-VariableJoin,4,"{-,0}","{-,0}","{-,0}","{-,0}","{-,0}","{-,0}","{-,0}"
+java,Original,A2,a2-VariableNegation,1,{-},{-},{-},{-},{-},{-},{-}
+java,Original,A2,a2-VariableNegation,2,{-},{-},{-},{-},{-},{-},{-}
+java,Original,A2,a2-VariableNegation,3,{+},{+},{+},{+},{+},{+},{+}
+java,Original,A2,a2-VariableNegation,4,{+},{+},{+},{+},{+},{+},{+}
+java,Original,A2,a2-VariableOrder,1,{-},{-},{-},{-},{-},{-},{-}
+java,Original,A2,a2-VariableOrder,2,{-},{-},{-},{-},{-},{-},{-}
+java,Original,A2,a2-VoidSideQuery,1,{+},{+},{+},{+},{+},{+},{+}
+java,Original,A2,a2-VoidSideQuery,2,{+},{+},{+},{+},{+},{+},{+}
+java,Original,A5,a5-AliasBranch,2,{+},{+},{+},{+},{+},{+},{+}
+java,Original,A5,a5-ArrayOwners,1,{+},{+},{+},{+},{+},{+},{+}
+java,Original,A5,a5-ArrayOwners,2,{-},{-},{-},{-},{-},{-},{-}
+java,Original,A5,a5-BranchNegative,1,"{+,-,0}","{+,-,0}","{+,-,0}","{+,-,0}","{+,-,0}","{+,-,0}","{+,-,0}"
+java,Original,A5,a5-BranchNegative,2,"{+,0}","{+,-,0}","{+,0}","{+,0}","{+,0}","{+,0}","{+,0}"
+java,Original,A5,a5-BranchNegative,3,{-},{-},{-},{-},{-},{-},{-}
+java,Original,A5,a5-BranchNegative,4,{0},"{-,0}",{0},{0},{0},{0},{0}
+java,Original,A5,a5-BranchPointer,1,{+},{+},{+},{+},{+},{+},{+}
+java,Original,A5,a5-BranchPointer,2,"{-,0}","{-,0}","{-,0}","{-,0}","{-,0}","{-,0}","{-,0}"
+java,Original,A5,a5-BranchPointer,3,{-},{-},{-},{-},{-},{-},{-}
+java,Original,A5,a5-BranchPointer,4,{0},{0},{0},{0},{0},{0},{0}
+java,Original,A5,a5-BranchPointer,6,"{-,0}","{-,0}","{-,0}","{-,0}","{-,0}","{-,0}","{-,0}"
+java,Original,A5,a5-CallReads,1,{+},{+},{+},{+},{+},{+},{+}
+java,Original,A5,a5-CallReads,2,{-},{-},{-},{-},{-},{-},{-}
+java,Original,A5,a5-FieldFeedback,1,{+},{+},{+},{+},{+},{+},{+}
+java,Original,A5,a5-FieldSigns,1,{+},{+},{+},{+},{+},{+},{+}
+java,Original,A5,a5-FieldSigns,2,{-},{-},{-},{-},{-},{-},{-}
+java,Original,A5,a5-FieldSigns,3,{0},{0},{0},{0},{0},{0},{0}
+java,Original,A5,a5-IntegerDispatch,1,{-},"{+,-,0}",{-},{-},{-},{-},{-}
+java,Original,A5,a5-IntegerDispatch,2,{+},{+},{+},{+},{+},{+},{+}
+java,Original,A5,a5-IntegerDispatch,3,{-},{-},{-},{-},{-},{-},{-}
+java,Original,A5,a5-LateIntegerWrite,1,{+},"{+,-,0}",{+},{+},{+},{+},{+}
+java,Original,A5,a5-LateIntegerWrite,3,{-},{-},{-},{-},{-},{-},{-}
+java,Original,A5,a5-NestedOwner,1,{+},{+},{+},{+},{+},{+},{+}
+java,Original,A5,a5-NestedOwner,2,{-},{-},{-},{-},{-},{-},{-}
+java,Original,A5,a5-ReferenceRoute,1,{+},{+},{+},{+},{+},{+},{+}
+java,Original,A5,a5-ResultSlots,3,{0},{0},{0},{0},{0},{0},{0}
+java,Original,A5,a5-WriteThroughAlias,1,{-},"{-,0}",{-},{-},{-},{-},{-}
+java,Original,A5,a5-WriteThroughAlias,2,{+},"{+,0}",{+},{+},{+},{+},{+}
+java,Targeted,Basic equalities,a1-Algebra,1,{0},{0},"{+,-,0}",{0},{0},{0},{0}
+java,Targeted,Basic equalities,a1-Algebra,2,{0},{0},"{+,-,0}",{0},{0},{0},{0}
+java,Targeted,Basic equalities,a1-Algebra,3,{0},{0},"{+,-,0}",{0},{0},{0},{0}
+java,Targeted,Basic equalities,a1-Algebra,4,{0},{0},"{+,-,0}",{0},{0},{0},{0}
+java,Targeted,Basic equalities,a1-Algebra,5,{0},{0},"{+,-,0}","{+,-,0}",{0},{0},{0}
+java,Targeted,Basic equalities,a1-Algebra,6,{0},{0},"{+,-,0}","{+,-,0}",{0},{0},{0}
+java,Targeted,Basic equalities,a1-Algebra,7,{0},{0},"{+,-,0}","{+,-,0}",{0},{0},{0}
+java,Targeted,Basic equalities,a1-Algebra,8,{0},{0},"{+,-,0}","{+,-,0}",{0},{0},{0}
+java,Targeted,Basic equalities,a1-Algebra,9,{0},{0},"{+,-,0}","{+,-,0}",{0},{0},{0}
+java,Targeted,Basic equalities,a1-Algebra,10,{0},{0},"{+,-,0}",{0},{0},{0},{0}
+java,Targeted,Basic equalities,a1-Algebra,11,{0},{0},"{+,-,0}","{+,-,0}",{0},{0},{0}
+java,Targeted,Basic equalities,a1-Algebra,12,{+},{+},"{+,-,0}","{+,-,0}",{+},{+},{+}
+java,Targeted,Basic equalities,a1-AlgebraGuards,1,"{+,-,0}","{+,-,0}","{+,-,0}","{+,-,0}","{+,-,0}","{+,-,0}","{+,-,0}"
+java,Targeted,Basic equalities,a1-AlgebraGuards,2,"{+,-,0}","{+,-,0}","{+,-,0}","{+,-,0}","{+,-,0}","{+,-,0}","{+,-,0}"
+java,Targeted,Basic equalities,a1-AlgebraGuards,3,"{+,-,0}","{+,-,0}","{+,-,0}","{+,-,0}","{+,-,0}","{+,-,0}","{+,-,0}"
+java,Targeted,Basic equalities,a1-AlgebraGuards,4,"{+,-,0}","{+,-,0}","{+,-,0}","{+,-,0}","{+,-,0}","{+,-,0}","{+,-,0}"
+java,Targeted,Basic equalities,a1-AlgebraGuards,5,{0},{0},"{+,-,0}","{+,-,0}",{0},{0},{0}
+java,Targeted,Basic equalities,a1-AlgebraGuards,6,{0},{0},"{+,-,0}",{0},{0},{0},{0}
+java,Targeted,Basic equalities,a1-BranchFacts,1,{0},{0},{0},{0},{0},{0},{0}
+java,Targeted,Basic equalities,a1-BranchFacts,2,"{+,-,0}","{+,-,0}","{+,-,0}","{+,-,0}","{+,-,0}","{+,-,0}","{+,-,0}"
+java,Targeted,Basic equalities,a1-BranchFacts,3,"{+,0}","{+,-,0}","{+,-,0}","{+,-,0}","{+,-,0}","{+,-,0}","{+,-,0}"
+java,Targeted,Basic equalities,a1-BranchFacts,4,{0},{0},"{+,-,0}",{0},{0},{0},{0}
+java,Targeted,Basic equalities,a1-DivGuard,1,{+},{+},"{+,-,0}",{+},{+},{+},{+}
+java,Targeted,Basic equalities,a1-DivGuard,2,{0},{0},"{+,-,0}",{0},{0},{0},{0}
+java,Targeted,Basic equalities,a1-DivGuard,3,{-},{-},{-},{-},{-},{-},{-}
+java,Targeted,Basic equalities,a1-DivGuard,4,{-},{-},{-},{-},{-},{-},{-}
+java,Targeted,Basic equalities,a1-Identities,1,{0},{0},"{+,-,0}",{0},{0},{0},{0}
+java,Targeted,Basic equalities,a1-Identities,2,{0},{0},"{+,-,0}",{0},{0},{0},{0}
+java,Targeted,Basic equalities,a1-Identities,3,{+},{+},"{+,-,0}",{+},{+},{+},{+}
+java,Targeted,Basic equalities,a1-Identities,4,{0},{0},"{+,-,0}",{0},{0},{0},{0}
+java,Targeted,Basic equalities,a1-Identities,5,{0},{0},"{+,-,0}",{0},{0},{0},{0}
+java,Targeted,Basic equalities,a1-Identities,6,{0},{0},"{+,-,0}",{0},{0},{0},{0}
+java,Targeted,Basic equalities,a1-Identities,7,{0},{0},{0},{0},{0},{0},{0}
+java,Targeted,Basic equalities,a1-Versions,1,{+},{+},"{+,-,0}",{+},{+},{+},{+}
+java,Targeted,Basic equalities,a1-Versions,2,"{+,0}","{+,-,0}","{+,-,0}","{+,-,0}","{+,-,0}","{+,-,0}","{+,-,0}"
+java,Targeted,Basic equalities,a1-Versions,3,{0},{0},"{+,-,0}",{0},{0},{0},{0}
+java,Targeted,Basic equalities,a2-AcrossCalls,1,{+},{+},"{+,-,0}",{+},{+},{+},{+}
+java,Targeted,Basic equalities,a2-AcrossCalls,2,{0},{0},"{+,-,0}",{0},{0},{0},{0}
+java,Targeted,Basic equalities,a2-AcrossCalls,3,{+},{+},"{+,-,0}",{+},{+},{+},{+}
+java,Targeted,Basic equalities,a5-HeapValues,1,{0},{0},"{+,-,0}",{0},{0},{0},{0}
+java,Targeted,Basic equalities,a5-HeapValues,2,{+},{+},"{+,-,0}",{+},{+},{+},{+}
+java,Targeted,Basic equalities,a5-HeapValues,3,{0},{0},"{+,-,0}",{0},{0},{0},{0}
+java,Targeted,Loops,a1-Balance,1,{0},{0},"{+,-,0}","{+,-,0}","{+,-,0}",{0},{0}
+java,Targeted,Loops,a1-Balance,2,{+},{+},"{+,-,0}","{+,-,0}","{+,-,0}",{+},{+}
+java,Targeted,Loops,a1-BalanceBranch,1,{+},{+},"{+,-,0}","{+,-,0}","{+,-,0}",{+},{+}
+java,Targeted,Loops,a1-BreakBalance,1,"{+,0}","{+,-,0}","{+,-,0}","{+,-,0}","{+,-,0}","{+,-,0}","{+,-,0}"
+java,Targeted,Loops,a1-ContinueBalance,1,{0},{0},"{+,-,0}","{+,-,0}","{+,-,0}",{0},{0}
+java,Targeted,Loops,a1-ContinueBalance,2,{+},{+},"{+,-,0}","{+,-,0}","{+,-,0}",{+},{+}
+java,Targeted,Loops,a1-HiddenSteps,1,{0},{0},"{+,-,0}","{+,-,0}","{+,-,0}",{0},{0}
+java,Targeted,Loops,a1-OddFactor,1,{0},{0},"{+,-,0}","{+,-,0}","{+,-,0}",{0},{0}
+java,Targeted,Loops,a1-Offsets,1,{0},{0},"{+,-,0}","{+,-,0}","{+,-,0}",{0},{0}
+java,Targeted,Loops,a1-Radius,1,{0},{0},"{+,-,0}","{+,-,0}","{+,-,0}",{0},{0}
+java,Targeted,Loops,a1-Scaling,1,{0},{0},"{+,-,0}","{+,-,0}","{+,-,0}",{0},{0}
+java,Targeted,Loops,a1-SharedFactor,1,{0},{0},"{+,-,0}","{+,-,0}","{+,-,0}",{0},{0}
+java,Targeted,Loops,a1-Squares,1,{0},{0},"{+,-,0}","{+,-,0}","{+,-,0}",{0},{0}
+java,Targeted,Contracts,a2-Accumulator,1,{0},{0},"{+,-,0}","{+,-,0}","{+,-,0}",{0},{0}
+java,Targeted,Contracts,a2-DoubleRec,1,{0},{0},"{+,-,0}","{+,-,0}","{+,-,0}",{0},{0}
+java,Targeted,Contracts,a2-Guarded,1,{0},{0},"{+,-,0}",{0},{0},{0},{0}
+java,Targeted,Contracts,a2-Guarded,2,{+},{+},{+},{+},{+},{+},{+}
+java,Targeted,Contracts,a2-MutualRec,1,{+},{+},"{+,-,0}","{+,-,0}","{+,-,0}",{+},{+}
+java,Targeted,Contracts,a2-MutualRec,2,{0},{0},"{+,-,0}","{+,-,0}","{+,-,0}",{0},{0}
+java,Targeted,Ghost variables,a1-GhostSquares,1,{+},{+},"{+,-,0}","{+,-,0}","{+,-,0}","{+,-,0}",{+}
+java,Targeted,Ghost variables,a1-GhostSteps,1,{0},{0},"{+,-,0}","{+,-,0}","{+,-,0}",{0},{0}
+java,Targeted,Ghost variables,a1-GhostSteps,2,{+},{+},"{+,-,0}","{+,-,0}","{+,-,0}",{+},{+}
+java,Targeted,Compose,a2-Compose,1,{0},{0},"{+,-,0}","{+,-,0}","{+,-,0}",{0},{0}
+java,Targeted,Compose,a2-Compose,2,{0},{0},"{+,-,0}","{+,-,0}","{+,-,0}",{0},{0}
+java,Targeted,Compose,a2-Compose,3,{0},{0},"{+,-,0}","{+,-,0}","{+,-,0}",{0},{0}
