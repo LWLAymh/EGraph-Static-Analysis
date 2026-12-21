@@ -3,16 +3,18 @@ package pku;
 import java.math.BigInteger;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.BitSet;
 import java.util.Comparator;
-import java.util.StringJoiner;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.StringJoiner;
 
 /**
  * Lab A 的整数等式图。主分析的循环出口使用独立的新符号，分支条件用局部绑定表示。
  * 契约验证使用独立的证明图。只在证明图及其分支副本中合并局部假设。
- * 参考 egg 第 3、4 节。小图直接扫描全部父节点重建，不需要维护反向索引。
+ * 参考 egg 第 3、4 节。同余重建扫描全部节点，饱和匹配用反向索引定位受影响的父项。
  */
 final class IntEGraph {
 
@@ -21,6 +23,18 @@ final class IntEGraph {
 
     // 达到预算时仍可复用已有项，新表达式退回原来的符号域。
     private static final int MAX_NODES = 1024;
+
+    // 每个 JVM 只选一次算术语义，主分析、证明图以及分支副本都使用同一设置。
+    static final boolean OVERFLOW = Boolean.getBoolean("pku.overflow");
+    private static final int MAX_BITS = 4096;
+
+    private static BigInteger arithmetic(BigInteger value) {
+        return OVERFLOW ? BigInteger.valueOf(value.intValue()) : value;
+    }
+
+    private static boolean tooLarge(BigInteger value) {
+        return value.abs().bitLength() > MAX_BITS;
+    }
 
     private record Limits(int nodes, int rounds, int matches) {
         Limits {
@@ -51,10 +65,10 @@ final class IntEGraph {
         private Id parent = this;
         private Polynomial form;
         private boolean loopSymbol;
-        private final Integer literal;
+        private final BigInteger literal;
         private final List<Node> members = new ArrayList<>();
 
-        private Id(int serial, Integer literal) {
+        private Id(int serial, BigInteger literal) {
             this.serial = serial;
             this.literal = literal;
         }
@@ -72,17 +86,23 @@ final class IntEGraph {
             return root().loopSymbol;
         }
 
-        Integer constant() {
+        BigInteger exactConstant() {
             return root().literal;
+        }
+
+        // 用于只接受 int 的接口（如有限计数器）。超过范围的常量不能截断。
+        Integer constant() {
+            BigInteger value = exactConstant();
+            return value != null && value.bitLength() < Integer.SIZE ? value.intValue() : null;
         }
     }
 
     /**
      * 用稀疏多项式做等价类的额外索引。例：2*a*b + 3 对应 {[a,b]:2, []:3}。
      * 键中是按编号排序的原子，重复出现的因子保留，所以 a*a 与 a 不会混淆。
-     * 系数运算直接用 int，溢出与 Java 一样按模 2^32 回绕。
+     * 默认使用数学整数。开启溢出模式后，每次合并系数都按 Java int 回绕。
      */
-    private record Polynomial(Map<List<Integer>, Integer> terms) {
+    private record Polynomial(Map<List<Integer>, BigInteger> terms) {
         private static final int MAX_TERMS = 32;
         private static final int MAX_DEGREE = 12;
 
@@ -90,61 +110,67 @@ final class IntEGraph {
             terms = Map.copyOf(terms);
         }
 
-        static Polynomial constant(int n) {
-            return new Polynomial(n == 0 ? Map.of() : Map.of(List.of(), n));
+        static Polynomial constant(BigInteger n) {
+            return new Polynomial(n.signum() == 0 ? Map.of() : Map.of(List.of(), n));
         }
 
         static Polynomial atom(int serial) {
-            return new Polynomial(Map.of(List.of(serial), 1));
+            return new Polynomial(Map.of(List.of(serial), BigInteger.ONE));
         }
 
         // 合并同类项：a+a 与 2*a 得到同一个键值对。零系数必须移除。
-        private static void collect(Map<List<Integer>, Integer> out,
-                List<Integer> factors, int coefficient) {
-            int value = out.getOrDefault(factors, 0) + coefficient;
-            if (value == 0) out.remove(factors);
+        private static void collect(Map<List<Integer>, BigInteger> out,
+                List<Integer> factors, BigInteger coefficient) {
+            BigInteger value = arithmetic(out.getOrDefault(factors, BigInteger.ZERO).add(coefficient));
+            if (value.signum() == 0) out.remove(factors);
             else out.put(factors, value);
         }
 
-        Polynomial add(Polynomial other, boolean subtract) {
-            // 加法结合律由展平实现，减法等价于把右侧每个系数取负再相加。
-            var out = new HashMap<>(terms);
-            other.terms.forEach((key, value) ->
-                    collect(out, key, subtract ? -value : value));
-            return out.size() <= MAX_TERMS ? new Polynomial(out) : null;
-        }
-
-        Polynomial scale(int factor) {
-            if (factor == 1) return this;
-            var out = new HashMap<List<Integer>, Integer>();
-            terms.forEach((term, coefficient) -> collect(out, term, coefficient * factor));
+        // 先合并同类项再检查预算，避免中途抵消的项让结果依赖哈希表遍历顺序。
+        // 每个输入系数至多 MAX_BITS 位，单次乘法至多产生 MAX_TERMS² 个乘积。
+        private static Polynomial finish(Map<List<Integer>, BigInteger> out) {
+            if (out.size() > MAX_TERMS) return null;
+            for (var term : out.entrySet()) {
+                if (term.getKey().size() > MAX_DEGREE || tooLarge(term.getValue())) return null;
+            }
             return new Polynomial(out);
         }
 
-        Polynomial timesTerm(List<Integer> factors, int coefficient) {
+        Polynomial add(Polynomial other, boolean subtract) {
+            var out = new HashMap<>(terms);
+            other.terms.forEach((key, value) ->
+                    collect(out, key, subtract ? value.negate() : value));
+            return finish(out);
+        }
+
+        Polynomial scale(BigInteger factor) {
+            if (factor.equals(BigInteger.ONE)) return this;
+            var out = new HashMap<List<Integer>, BigInteger>();
+            terms.forEach((term, coefficient) -> collect(out, term, coefficient.multiply(factor)));
+            return finish(out);
+        }
+
+        Polynomial timesTerm(List<Integer> factors, BigInteger coefficient) {
             if (factors.isEmpty()) return scale(coefficient);
             return multiply(new Polynomial(Map.of(factors, coefficient)));
         }
 
-        Integer constantValue() {
-            if (terms.isEmpty()) return 0;
+        BigInteger constantValue() {
+            if (terms.isEmpty()) return BigInteger.ZERO;
             return terms.size() == 1 ? terms.get(List.of()) : null;
         }
 
         Polynomial multiply(Polynomial other) {
-            var out = new HashMap<List<Integer>, Integer>();
+            var out = new HashMap<List<Integer>, BigInteger>();
             for (var a : terms.entrySet()) {
                 for (var b : other.terms.entrySet()) {
-                    // 分配律：左右侧每一对单项式各乘一次。先检查预算，再分配列表。
-                    if (a.getKey().size() + b.getKey().size() > MAX_DEGREE) return null;
                     var factors = new ArrayList<>(a.getKey());
                     factors.addAll(b.getKey());
                     factors.sort(Integer::compare);
-                    collect(out, List.copyOf(factors), a.getValue() * b.getValue());
-                    if (out.size() > MAX_TERMS) return null;
+                    collect(out, List.copyOf(factors), a.getValue().multiply(b.getValue()));
                 }
             }
-            return new Polynomial(out);
+            return finish(out);
         }
     }
 
@@ -163,7 +189,8 @@ final class IntEGraph {
     private record Entry(Node node, Id owner) {}
 
     private int nextId;
-    private final Map<Integer, Id> literals = new HashMap<>();
+    private boolean graphLimitReported;
+    private final Map<BigInteger, Id> literals = new HashMap<>();
     private final Map<Node, Id> memo = new HashMap<>();
     private final List<Entry> entries = new ArrayList<>();
     // Lab A 唯一的外部整数输入。不同方法里的 Var 编号不能用作全局符号。
@@ -200,16 +227,16 @@ final class IntEGraph {
     private String render(Polynomial polynomial) {
         if (polynomial.terms.isEmpty()) return "0";
         var parts = new ArrayList<>(polynomial.terms.entrySet());
-        parts.sort(Comparator.<Map.Entry<List<Integer>, Integer>>comparingInt(
+        parts.sort(Comparator.<Map.Entry<List<Integer>, BigInteger>>comparingInt(
                 part -> part.getKey().size()).reversed().thenComparing(part -> part.getKey().toString()));
         StringBuilder out = new StringBuilder();
         for (var part : parts) {
-            int coefficient = part.getValue();
-            if (out.length() != 0) out.append(coefficient < 0 ? " - " : " + ");
-            else if (coefficient < 0) out.append('-');
-            long magnitude = Math.abs((long) coefficient);
+            BigInteger coefficient = part.getValue();
+            if (out.length() != 0) out.append(coefficient.signum() < 0 ? " - " : " + ");
+            else if (coefficient.signum() < 0) out.append('-');
+            BigInteger magnitude = coefficient.abs();
             var factors = new StringJoiner("*");
-            if (magnitude != 1 || part.getKey().isEmpty()) factors.add(Long.toString(magnitude));
+            if (!magnitude.equals(BigInteger.ONE) || part.getKey().isEmpty()) factors.add(magnitude.toString());
             for (int atom : part.getKey()) {
                 factors.add(symbolNames.getOrDefault(atom, "e#" + atom));
             }
@@ -250,7 +277,7 @@ final class IntEGraph {
         Polynomial a = snapshot(left);
         Polynomial b = snapshot(right);
         String goal = render(a) + " == " + render(b);
-        if (left.constant() != null && right.constant() != null) return goal;
+        if (left.exactConstant() != null && right.exactConstant() != null) return goal;
         Polynomial difference = a.add(b, true);
         if (difference == null) return goal + " | reduction budget exceeded";
         String reduced = "0 == " + render(reduce(difference));
@@ -258,7 +285,13 @@ final class IntEGraph {
     }
 
     Id literal(int n) {
-        return literals.computeIfAbsent(n, k -> new Id(nextId++, k));
+        return literal(BigInteger.valueOf(n));
+    }
+
+    Id literal(BigInteger n) {
+        BigInteger value = arithmetic(n);
+        if (tooLarge(value)) return null;
+        return literals.computeIfAbsent(value, k -> new Id(nextId++, k));
     }
 
     static boolean same(Id a, Id b) {
@@ -267,7 +300,7 @@ final class IntEGraph {
     }
 
     // 同一种多项式只需记录一个句柄。合并以后旧句柄仍然能找到当前代表元。
-    private final Map<Polynomial, Id> equivalents = new HashMap<>();
+    private final Map<Polynomial, Id> equivalents = new LinkedHashMap<>();
 
     private Polynomial form(Id id) {
         Id root = id.root();
@@ -291,15 +324,15 @@ final class IntEGraph {
         };
         if (polynomial == null) return null;
         polynomial = reduce(polynomial);
-        Integer constant = polynomial.constantValue();
+        BigInteger constant = polynomial.constantValue();
         if (constant != null) return literal(constant);
         owner.form = polynomial;
         return equivalents.putIfAbsent(polynomial, owner);
     }
 
     // 每条规则保存一个已知为零的多项式。其主项按总次数、符号编号排序，
-    // 乘上同一个单项式后次序不变。所有系数运算都遵守 Java int 语义。
-    private record PolynomialRule(Polynomial difference, List<Integer> pivot, int shift) {
+    // 乘上同一个单项式后次序不变。主系数按当前算术语义归一化。
+    private record PolynomialRule(Polynomial difference, List<Integer> pivot, BigInteger leading) {
         private static final BigInteger WORD = BigInteger.ONE.shiftLeft(Integer.SIZE);
 
         private static int compareTerms(List<Integer> a, List<Integer> b) {
@@ -312,16 +345,25 @@ final class IntEGraph {
 
         static PolynomialRule of(Polynomial diff) {
             var pivot = diff.terms.keySet().stream().max(PolynomialRule::compareTerms).orElseThrow();
-            int coefficient = diff.terms.get(pivot);
-            // 模 2^32 下只有奇数可逆。把主系数写成 2^shift * odd，只消去 odd。
-            // 例如 3*x == 3*y 可推出 x == y，6*x == 6*y 只能约到 2*x == 2*y。
-            int shift = Integer.numberOfTrailingZeros(coefficient);
-            int odd = coefficient >> shift;
-            int unit = BigInteger.valueOf(odd).modInverse(WORD).intValue();
-            return new PolynomialRule(diff.scale(unit), pivot, shift);
+            BigInteger coefficient = diff.terms.get(pivot);
+            if (OVERFLOW) {
+                // 模 2^32 只有奇数可逆。主系数为 2^k * odd 时只约去奇数部分。
+                int k = coefficient.getLowestSetBit();
+                BigInteger unit = coefficient.shiftRight(k).modInverse(WORD);
+                return new PolynomialRule(diff.scale(unit), pivot, BigInteger.ONE.shiftLeft(k));
+            }
+
+            // 整数等式可以除以所有系数的公因数，保留未知符号因子。
+            // 例如 6*x=6*y 可约为 x=y，而 2*x=y 必须保留系数 2。
+            BigInteger divisor = coefficient.abs();
+            for (var value : diff.terms.values()) divisor = divisor.gcd(value);
+            if (coefficient.signum() < 0) divisor = divisor.negate();
+            if (divisor.equals(BigInteger.ONE)) return new PolynomialRule(diff, pivot, coefficient);
+            var out = new HashMap<List<Integer>, BigInteger>();
+            for (var term : diff.terms.entrySet()) out.put(term.getKey(), term.getValue().divide(divisor));
+            return new PolynomialRule(new Polynomial(out), pivot, coefficient.divide(divisor));
         }
 
-        // 因子列表已排序，匹配时保留重数。空列表表示恰好匹配。
         private List<Integer> remainingFactors(List<Integer> term) {
             if (term.size() == pivot.size()) return term.equals(pivot) ? List.of() : null;
             var rest = new ArrayList<Integer>(term.size() - pivot.size());
@@ -338,9 +380,11 @@ final class IntEGraph {
             terms.sort((a, b) -> compareTerms(b, a));
             for (var term : terms) {
                 if (term.size() < pivot.size()) break;
-                // 减去整倍数，余下主项系数的低 shift 位。即使系数为负或 MIN_VALUE 也成立。
-                int times = p.terms.get(term) >> shift;
-                if (times == 0) continue;
+                // 减去整倍数，留下 [0, leading) 范围内的余数。模模式的 leading 为 2 的幂。
+                BigInteger coefficient = p.terms.get(term);
+                BigInteger times = leading.equals(BigInteger.ONE) ? coefficient
+                        : coefficient.subtract(coefficient.mod(leading)).divide(leading);
+                if (times.signum() == 0) continue;
                 var rest = remainingFactors(term);
                 if (rest == null) continue;
                 var multiple = difference.timesTerm(rest, times);
@@ -361,9 +405,10 @@ final class IntEGraph {
             }
             if (leftOnly.size() == pivot.size() ||
                     pivot.size() + rightOnly.size() > Polynomial.MAX_DEGREE) return null;
-            int commonShift = Math.max(shift, other.shift);
-            var left = difference.timesTerm(rightOnly, 1 << (commonShift - shift));
-            var right = other.difference.timesTerm(leftOnly, 1 << (commonShift - other.shift));
+            // 把两侧主系数对齐为最小公倍数，随后相减消去相同的主项。
+            BigInteger common = leading.gcd(other.leading);
+            var left = difference.timesTerm(rightOnly, other.leading.divide(common));
+            var right = other.difference.timesTerm(leftOnly, leading.divide(common));
             return left == null || right == null ? null : left.add(right, true);
         }
     }
@@ -401,9 +446,9 @@ final class IntEGraph {
             }
             var next = PolynomialRule.of(diff);
             if (rules.contains(next)) continue;
-            // 若主项系数是偶数，乘以 2^(32-shift) 后主项消失，余式仍等于零。
-            if (next.shift != 0) {
-                pending.add(next.difference.scale(1 << (Integer.SIZE - next.shift)));
+            // 仅在模运算下，乘 2^32 / leading 才能让偶系数主项消失。
+            if (OVERFLOW && !next.leading.equals(BigInteger.ONE)) {
+                pending.add(next.difference.scale(PolynomialRule.WORD.divide(next.leading)));
             }
             for (var previous : rules) {
                 if (pairsLeft == 0) break;
@@ -418,11 +463,11 @@ final class IntEGraph {
     // 新规则也适用于早已创建的项。重建多项式索引并合并相同键，
     // 再由 rebuild 把这些合并传播到普通 E-node 的父节点。
     private void reindexPolynomials() {
-        var index = new HashMap<Polynomial, Id>();
+        var index = new LinkedHashMap<Polynomial, Id>();
         for (var entry : equivalents.entrySet()) {
             var key = reduce(entry.getKey());
             Id id = entry.getValue();
-            Integer constant = key.constantValue();
+            BigInteger constant = key.constantValue();
             Id other = constant == null ? index.putIfAbsent(key, id) : literal(constant);
             if (other != null) union(id, other);
         }
@@ -455,6 +500,7 @@ final class IntEGraph {
 
         Fork() {
             graph.nextId = nextId;
+            graph.graphLimitReported = graphLimitReported;
             copies.put(inputLength, graph.inputLength);
             copies.put(placeholder, graph.placeholder);
             if (saturation == null) {
@@ -466,6 +512,8 @@ final class IntEGraph {
                 graph.saturation.matches = saturation.matches;
                 graph.saturation.stopped = saturation.stopped;
                 graph.saturation.reported = saturation.reported;
+                // 同一顺序复制 entries，保留被轮数上限推迟到下一次的工作。
+                graph.saturation.dirty.or(saturation.dirty);
             }
             graph.symbolNames.putAll(symbolNames);
             literals.forEach((n, id) -> graph.literals.put(n, copy(id)));
@@ -473,6 +521,7 @@ final class IntEGraph {
                 Node n = new Node(e.node.op, copy(e.node.left), copy(e.node.right)).canonical();
                 Id owner = copy(e.owner);
                 owner.members.add(n);
+                if (graph.saturation != null) graph.saturation.watch(n, graph.entries.size());
                 graph.entries.add(new Entry(n, owner));
                 graph.memo.put(n, owner);
             }
@@ -504,6 +553,7 @@ final class IntEGraph {
         b.parent = a;
         a.members.addAll(b.members);
         b.members.clear();
+        if (saturation != null) saturation.merged(a, b);
         return true;
     }
 
@@ -517,7 +567,7 @@ final class IntEGraph {
                 return null;
             }
             Id result = intern(new Node(op, placeholder, placeholder));
-            return result != null && result.constant() != null ? result : null;
+            return result != null && result.exactConstant() != null ? result : null;
         }
         return intern(new Node(op, left, right));
     }
@@ -528,9 +578,7 @@ final class IntEGraph {
         if (old != null) {
             return old.root();
         }
-        if (entries.size() >= MAX_NODES) {
-            return null;
-        }
+        if (entries.size() >= MAX_NODES) return rewriteAtLimit(node);
         Id owner = insert(node);
         Id target = rewrite(node);
         if (target == null && saturation == null) target = normalize(node, owner);
@@ -539,21 +587,61 @@ final class IntEGraph {
         return owner.root();
     }
 
+    // 原始表达式和饱和生成的项共享硬上限。即使无法新增二元节点，
+    // 仍可折叠常量，或用 x-x、(x+y)-x 等规则直接返回已有等价类。
+    private Id rewriteAtLimit(Node node) {
+        if (!graphLimitReported) {
+            System.out.println("GRAPH_LIMIT nodes entries=" + entries.size());
+            graphLimitReported = true;
+        }
+        Id target = rewrite(node);
+        return target == null ? null : target.root();
+    }
+
     private Id insert(Node node) {
         Id owner = new Id(nextId++, null);
         owner.loopSymbol = node.left.dependsOnLoop() || node.right.dependsOnLoop();
         owner.members.add(node);
+        if (saturation != null && !saturation.stopped) {
+            saturation.watch(node, entries.size());
+            saturation.dirty.set(entries.size());
+        }
         entries.add(new Entry(node, owner));
         memo.put(node, owner);
         return owner;
     }
 
-    // 纯 E-graph 模式。每轮只匹配轮首已有的节点，先收集等式，再统一
-    // union 和 rebuild。这使匹配期间的成员列表稳定，也避免递归触发饱和。
+    // 纯 E-graph 模式。每轮只匹配上次以来新增或受合并影响的节点，
+    // 先收集等式，再统一 union 和 rebuild，使匹配期间的成员列表保持稳定。
     private final class Saturation {
         private record Equality(Id left, Id right) {}
 
         private final List<Equality> pending = new ArrayList<>();
+        // 按 entries 的稳定编号去重并按插入顺序匹配，预算用尽前无需反复检查无关节点。
+        private final Map<Id, BitSet> parents = new HashMap<>();
+        private BitSet dirty = new BitSet();
+
+        private void watch(Node n, int index) {
+            if (stopped) return;
+            parents.computeIfAbsent(n.left.root(), k -> new BitSet()).set(index);
+            parents.computeIfAbsent(n.right.root(), k -> new BitSet()).set(index);
+        }
+
+        private void merged(Id winner, Id loser) {
+            if (stopped) return;
+            BitSet old = parents.remove(loser);
+            if (old != null) parents.computeIfAbsent(winner, k -> new BitSet()).or(old);
+            BitSet direct = parents.get(winner);
+            if (direct == null) return;
+            dirty.or(direct);
+            // 现有规则最多查看两层子项。如 x == y 能让 x*u + y*v 得到
+            // 公共因子，两个乘法本身却不会合并，故还需要唤醒它们的父节点。
+            for (int i = direct.nextSetBit(0); i >= 0; i = direct.nextSetBit(i + 1)) {
+                BitSet above = parents.get(entries.get(i).owner.root());
+                if (above != null) dirty.or(above);
+            }
+        }
+
         private int generated;
         private int matches;
         private boolean stopped;
@@ -584,7 +672,11 @@ final class IntEGraph {
             Node node = new Node(op, a, b).canonical();
             Id existing = memo.get(node);
             if (existing != null) return existing.root();
-            if (generated >= limits.nodes || entries.size() >= MAX_NODES) {
+            if (entries.size() >= MAX_NODES) {
+                stopped = true;
+                return rewriteAtLimit(node);
+            }
+            if (generated >= limits.nodes) {
                 limit("nodes", true);
                 return null;
             }
@@ -602,7 +694,7 @@ final class IntEGraph {
         }
 
         private void expand(Id owner, Op op, Id a, Id b) {
-            if (b.constant() != null) return;
+            if (b.exactConstant() != null) return;
             for (Node child : b.members) {
                 if (!tick()) return;
                 if (!useful(b, child)) continue;
@@ -620,7 +712,7 @@ final class IntEGraph {
 
         // x*y ± x*z = x*(y ± z)，匹配四种公共因子位置，绝不约去未知因子。
         private void factor(Id owner, Op op, Id a, Id b) {
-            if (a.constant() != null || b.constant() != null) return;
+            if (a.exactConstant() != null || b.exactConstant() != null) return;
             for (Node u : a.members) {
                 if (!tick()) return;
                 if (u.op != Op.MUL || !useful(a, u)) continue;
@@ -640,7 +732,7 @@ final class IntEGraph {
         // -(x-y) = y-x，-(x+y) = (-x)+(-y)。即使 x-y 是某个类的
         // 非代表表达式，也能通过成员列表匹配它，不需要对多项式做归一化。
         private void negate(Id owner, Id arg) {
-            if (arg.constant() != null) return;
+            if (arg.exactConstant() != null) return;
             for (Node child : arg.members) {
                 if (!tick()) return;
                 if (!useful(arg, child)) continue;
@@ -657,7 +749,7 @@ final class IntEGraph {
         private void match(Entry entry) {
             Id owner = entry.owner.root();
             Node n = entry.node.canonical();
-            if (owner.constant() != null || !useful(owner, n)) return;
+            if (owner.exactConstant() != null || !useful(owner, n)) return;
             Id a = n.left, b = n.right;
             if (n.op == Op.ADD || n.op == Op.MUL) {
                 expand(owner, n.op, a, b);
@@ -683,8 +775,13 @@ final class IntEGraph {
         void run() {
             if (stopped) return;
             for (int round = 0; round < limits.rounds; round++) {
+                if (dirty.isEmpty()) return;
+                BitSet roundWork = dirty;
+                dirty = new BitSet();
                 int size = entries.size();
-                for (int i = 0; i < size && tick(); i++) match(entries.get(i));
+                for (int i = roundWork.nextSetBit(0); i >= 0 && tick(); i = roundWork.nextSetBit(i + 1)) {
+                    match(entries.get(i));
+                }
                 boolean changed = entries.size() != size;
                 for (var eq : pending) changed |= union(eq.left, eq.right);
                 pending.clear();
@@ -693,7 +790,7 @@ final class IntEGraph {
                 if (stopped) return;
             }
             // 轮数限制只结束本次饱和。后续 IR 新项仍可在剩余总预算内参与匹配。
-            limit("rounds", false);
+            if (!dirty.isEmpty()) limit("rounds", false);
         }
     }
 
@@ -721,20 +818,20 @@ final class IntEGraph {
     private Id rewrite(Node n) {
         Id a = n.left.root();
         Id b = n.right.root();
-        Integer x = a.literal;
-        Integer y = b.literal;
+        BigInteger x = a.literal;
+        BigInteger y = b.literal;
         // 调用方只为已证明除数非零的 DIV/REM 建图。这里也拒绝对零求值。
-        if ((n.op == Op.DIV || n.op == Op.REM) && Integer.valueOf(0).equals(y)) {
+        if ((n.op == Op.DIV || n.op == Op.REM) && BigInteger.ZERO.equals(y)) {
             return null;
         }
         if (x != null && y != null) {
-            // 使用 Java int 的截断除法、余数和溢出语义。
+            // divide 向零截断，remainder 与被除数同号。literal 统一处理回绕与位数预算。
             return literal(switch (n.op) {
-                case ADD -> x + y;
-                case SUB -> x - y;
-                case MUL -> x * y;
-                case DIV -> x / y;
-                case REM -> x % y;
+                case ADD -> x.add(y);
+                case SUB -> x.subtract(y);
+                case MUL -> x.multiply(y);
+                case DIV -> x.divide(y);
+                case REM -> x.remainder(y);
             });
         }
         switch (n.op) {

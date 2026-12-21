@@ -95,6 +95,33 @@ public class Probe {{
         self.assertIn("INFERRED", "\n".join(messages))
         self.assertNotEqual(before, after)
 
+    def test_mutual_recursion_needs_a_base(self):
+        # The call result is ignored but control cannot continue until the
+        # callee returns. Only the second pair has a finite path to a return.
+        _, _, messages = self.analyze("Benchmark.testSign(1, 3);", "+", """
+        static int spinA(int x) { spinB(x); return 0; }
+        static int spinB(int x) { spinA(x); return 1; }
+        static int finiteA(int x) { finiteB(x); return 0; }
+        static int finiteB(int x) {
+            if (x == 0) return 1;
+            finiteA(x - 1);
+            return 1;
+        }""")
+        text = "\n".join(messages)
+        self.assertIn("spinA UNKNOWN", text)
+        self.assertIn("spinB UNKNOWN", text)
+        self.assertIn("finiteA INFERRED result == 0", text)
+        self.assertIn("finiteB INFERRED result == 1", text)
+
+    def test_nonzero_difference_excludes_equality(self):
+        _, _, messages = self.analyze("Benchmark.testSign(1, delta(n));", "0", """
+        static int delta(int x) {
+            if (x + 1 == x) return 1;
+            if (x != x + 1) return 0;
+            return 2;
+        }""")
+        self.assertIn("delta INFERRED result == 0", "\n".join(messages))
+
     def test_guarded_summary_checks_arguments(self):
         _, after, messages = self.analyze(
             "Benchmark.testSign(1, f(-1, 0));", "+", """

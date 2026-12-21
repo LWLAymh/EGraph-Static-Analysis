@@ -4,6 +4,7 @@ import pascal.taie.ir.IR;
 import pascal.taie.ir.exp.Var;
 import pascal.taie.ir.stmt.Goto;
 import pascal.taie.ir.stmt.If;
+import pascal.taie.ir.stmt.Invoke;
 import pascal.taie.ir.stmt.Stmt;
 import pascal.taie.language.type.IntType;
 import pku.Expr.BinaryExpr;
@@ -15,6 +16,7 @@ import pku.IntEGraph.Op;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -37,7 +39,12 @@ final class LoopHint {
     private final Map<Var, Expr> definitions = new LinkedHashMap<>();
     String counterText;
     final Set<Var> variables = new LinkedHashSet<>();
-    private final Map<Var, Id> exitTerms = new HashMap<>();
+    // 同一个循环在不同调用中可能保留不同的出口值。键使用不可变调用历史，
+    // 同一上下文在工作列表中重访时始终复用原符号。
+    record Exit(Map<Var, Id> basis, Map<Var, Id> visible) {}
+    private final Map<List<Invoke>, Exit> exits = new HashMap<>();
+    private final Set<Var> modified = new HashSet<>();
+    private final Map<String, Var> headerVars = new HashMap<>();
     final GhostVariables ghosts = new GhostVariables();
     Var counter;
     final Set<Integer> values = new TreeSet<>();
@@ -74,6 +81,12 @@ final class LoopHint {
             int t = target(stmt);
             if (stmt instanceof pascal.taie.ir.stmt.SwitchStmt) {
                 throw new IllegalArgumentException("unsupported switch");
+            }
+            if (stmt.getIndex() >= hint.header && stmt.getIndex() < hint.exit) {
+                if (t >= 0 && t < hint.header) {
+                    throw new IllegalArgumentException("re-entered loop");
+                }
+                if (stmt.getDef().orElse(null) instanceof Var v) hint.modified.add(v);
             }
             if (t > hint.header && t < hint.exit && stmt.getIndex() < hint.header) {
                 throw new IllegalArgumentException("non-header entry");
@@ -136,17 +149,42 @@ final class LoopHint {
 
     // 初始化和更新中的真实局部量只参与求值，不能仅因被引用就覆盖出口绑定。
     private Var headerLocal(IR ir, String name) {
-        Var v = realLocal(ir, name);
-        if (!ir.getParams().contains(v) && ir.getStmts().subList(0, header).stream()
-                .noneMatch(stmt -> stmt.getDef().orElse(null) == v)) {
-            throw new IllegalArgumentException("not a loop entry variable " + name);
+        return headerVars.computeIfAbsent(name, key -> {
+            Var v = realLocal(ir, key);
+            if (!definedOnEntry(ir, v)) {
+                throw new IllegalArgumentException("not a loop entry variable " + key);
+            }
+            return v;
+        });
+    }
+
+    // 从入口沿尚未定义 v 的路径搜索。如果能直接到达循环头，则 v 不能
+    // 用于初值、更新或不变量。跳过循环的路径不需要满足这个条件。
+    private boolean definedOnEntry(IR ir, Var v) {
+        if (ir.getParams().contains(v)) return true;
+        Set<Integer> visited = new HashSet<>();
+        var pending = new ArrayDeque<Integer>();
+        pending.add(0);
+        boolean found = false;
+        while (!pending.isEmpty()) {
+            int pc = pending.remove();
+            if (pc == header) return false;
+            if (pc > header || !visited.add(pc)) continue;
+            Stmt stmt = ir.getStmt(pc);
+            if (stmt.getDef().orElse(null) == v) {
+                found = true;
+                continue;
+            }
+            int jump = target(stmt);
+            if (jump >= 0) pending.add(jump);
+            if (stmt.canFallThrough()) pending.add(pc + 1);
         }
-        return v;
+        return found;
     }
 
     private Var lookup(IR ir, String name) {
         Var variable = ghosts.get(name);
-        if (variable == null) variable = realLocal(ir, name);
+        if (variable == null) variable = headerLocal(ir, name);
         variables.add(variable);
         return variable;
     }
@@ -212,11 +250,70 @@ final class LoopHint {
     }
 
     void prepareExit(IntEGraph graph) {
-        if (!equations.isEmpty()) bind(graph, exitTerms);
-        ghosts.hide(exitTerms);
+        if (!equations.isEmpty()) exit(graph, List.of());
     }
 
-    Map<Var, Id> exitTerms() {
-        return exitTerms;
+    Exit exit(IntEGraph graph, List<Invoke> calls) {
+        return exits.computeIfAbsent(calls, unused -> {
+            Map<Var, Id> basis = new HashMap<>();
+            bind(graph, basis);
+            var visible = new HashMap<>(basis);
+            ghosts.hide(visible);
+            return new Exit(basis, visible);
+        });
+    }
+
+    boolean isModified(Var v) {
+        return modified.contains(v);
+    }
+
+    // 仅在当前边上代入已知值，不能把路径条件 union 到共享图。
+    Map<Var, Id> exitTerms(Exit exit, IntEGraph graph, Function<Var, Id> read) {
+        var exitTerms = exit.visible();
+        var exitBasis = exit.basis();
+        Map<Var, Id> local = new HashMap<>();
+        for (Var v : exitTerms.keySet()) {
+            if (isModified(v)) continue;
+            Id known = read.apply(v);
+            if (known != null) local.put(v, known);
+        }
+        if (local.isEmpty()) return exitTerms;
+
+        // 例如 n == saved 且 x == saved。把 n 的入口项同时代入 saved
+        // 和 x，即使定义的书写方向与所需的代入方向相反，也不丢失该别名。
+        for (Var anchor : variables) {
+            if (!exitTerms.containsKey(anchor) || isModified(anchor) || !local.containsKey(anchor)) continue;
+            Id basis = exitBasis.get(anchor);
+            for (Var v : variables) {
+                if (IntEGraph.same(basis, exitBasis.get(v))) local.putIfAbsent(v, local.get(anchor));
+            }
+        }
+        Set<Var> pending = new HashSet<>();
+        Function<Var, Id> resolve = new Function<>() {
+            public Id apply(Var v) {
+                if (local.containsKey(v)) return local.get(v);
+                Id fallback = exitBasis.get(v);
+                Expr definition = definitions.get(v);
+                if (fallback.exactConstant() != null || definition == null || !pending.add(v)) return fallback;
+                try {
+                    Id term = definition.eval(graph, this);
+                    local.put(v, term);
+                    return term;
+                } finally {
+                    pending.remove(v);
+                }
+            }
+        };
+        Map<Var, Id> result = new HashMap<>();
+        try {
+            for (Var v : exitTerms.keySet()) result.put(v, resolve.apply(v));
+        } catch (IllegalArgumentException budget) {
+            // 不再有空间构造代入项。未修改的变量仍保留调用方已知的值。
+            result.putAll(exitTerms);
+            for (Var v : exitTerms.keySet()) {
+                if (!isModified(v) && local.containsKey(v)) result.put(v, local.get(v));
+            }
+        }
+        return result;
     }
 }

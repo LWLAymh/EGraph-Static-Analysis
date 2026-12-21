@@ -11,7 +11,7 @@ SUITE = ROOT / "experiments/loops/a1"
 
 
 class LoopTests(unittest.TestCase):
-    def check_hint(self, program, annotation, status, expected=None, mode="verify", edits=()):
+    def check_hint(self, program, annotation, status, expected=None, mode="verify", edits=(), *, overflow=False):
         source = SUITE / (program + ".java")
         with tempfile.TemporaryDirectory() as tmp:
             if edits:
@@ -33,6 +33,8 @@ class LoopTests(unittest.TestCase):
             hint.write_text(annotation, encoding="utf-8")
             cmd = [sys.executable, str(ROOT / "tools/compare.py"), "--polynomial", "on", "--loops", mode,
                    "--case", str(source), "--hints", str(hint), "--report", str(report)]
+            if overflow:
+                cmd.append("--overflow")
             run = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
             self.assertTrue(report.exists(), run.stdout + run.stderr)
             data = json.loads(report.read_text(encoding="utf-8"))
@@ -109,7 +111,8 @@ class LoopTests(unittest.TestCase):
 
     def test_no_variable_cancellation(self):
         # The common factor n is zero on exit, so area need not equal volume.
-        self.check_hint("Scaling", "10: area*n == volume*n", "VERIFIED", {"1": "+-0"},
+        # No iterations leave 1 - 1 = 0. One iteration gives 2 - 1 = 1.
+        self.check_hint("Scaling", "10: area*n == volume*n", "VERIFIED", {"1": "+0"},
                         edits=[("area * n * n", "2"), ("volume * n * n * n", "1"),
                                ("n = n / 2", "n = 0"),
                                ("area * area * area - volume * volume", "area - volume")])
@@ -150,11 +153,13 @@ class LoopTests(unittest.TestCase):
                                ("x * x - 4 * y", "3 * x - 2 * y")])
 
     def test_no_cancellation_by_two(self):
-        # 2*x == 2*y remains true across int overflow, yet x need not equal y.
+        # After one iteration 2*x is -2**32 over the integers, zero for a Java int.
+        edits = [("y = y + x + 1;", "y = 0;"),
+                 ("x = x + 2;", "x = -2147483648;"),
+                 ("x * x - 4 * y", "x - y")]
+        self.check_hint("HiddenSteps", "10: 2*x == 2*y", "UNKNOWN preservation", edits=edits)
         self.check_hint("HiddenSteps", "10: 2*x == 2*y", "VERIFIED", {"1": "-0"},
-                        edits=[("y = y + x + 1;", "y = 0;"),
-                               ("x = x + 2;", "x = -2147483648;"),
-                               ("x * x - 4 * y", "x - y")])
+                        edits=edits, overflow=True)
 
     def test_product_break(self):
         self.check_hint("HiddenSteps", "10: x*x == 4*y", "VERIFIED", {"1": "+-0"},

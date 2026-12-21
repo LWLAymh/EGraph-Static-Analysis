@@ -131,8 +131,8 @@ final class InvariantVerifier {
         Id b = read(state, exp.getOperand2());
         int order;
         if (IntEGraph.same(a, b)) order = 0;
-        else if (a.constant() != null && b.constant() != null) {
-            order = Integer.compare(a.constant(), b.constant());
+        else if (a.exactConstant() != null && b.exactConstant() != null) {
+            order = a.exactConstant().compareTo(b.exactConstant());
         } else return null;
         return switch (exp.getOperator()) {
             case EQ -> order == 0;

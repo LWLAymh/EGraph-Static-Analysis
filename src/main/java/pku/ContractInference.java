@@ -7,6 +7,7 @@ import pascal.taie.ir.stmt.AssignLiteral;
 import pascal.taie.ir.stmt.If;
 import pascal.taie.ir.stmt.Invoke;
 import pascal.taie.ir.stmt.Return;
+import pascal.taie.ir.stmt.SwitchStmt;
 import pascal.taie.language.classes.JMethod;
 import pascal.taie.language.type.IntType;
 
@@ -19,6 +20,7 @@ final class ContractInference {
     private final Map<JMethod, FunctionContract> proven;
     private final Set<JMethod> eligible = new LinkedHashSet<>();
     private final Set<JMethod> visited = new HashSet<>();
+    private final Set<JMethod> noBase = new HashSet<>();
 
     ContractInference(Map<JMethod, FunctionContract> proven) {
         this.proven = proven;
@@ -35,7 +37,46 @@ final class ContractInference {
                 if (eligible.size() == MAX_METHODS) break;
             }
         }
+        // 自动推导额外要求存在一条不依赖无穷递归的返回路径。先把应用内
+        // 静态函数视为不能返回，找到基例后再开放调用它的路径，直到不动点。
+        // 无返回值的中间函数也要检查。未建模的库调用和异常处理仍视为可能返回。
+        for (var m : methods) {
+            if (m.isStatic() && !m.isNative() && !m.isAbstract()
+                    && m.getIR().getExceptionEntries().isEmpty()) {
+                noBase.add(m);
+            }
+        }
+        while (noBase.removeIf(this::mayReturn)) {
+            // 上一轮找到的返回路径可供仍在集合中的调用方使用。
+        }
         for (var m : eligible) visit(m);
+    }
+
+    // 这里只检查控制流的必要条件。即使找到路径，候选等式仍须通过逐路径验证。
+    private boolean mayReturn(JMethod method) {
+        var ir = method.getIR();
+        var seen = new BitSet();
+        var pending = new ArrayDeque<Integer>();
+        pending.add(0);
+        while (!pending.isEmpty()) {
+            int pc = pending.remove();
+            if (pc >= ir.getStmts().size() || seen.get(pc)) continue;
+            seen.set(pc);
+            var stmt = ir.getStmt(pc);
+            if (stmt instanceof Return) return true;
+            if (stmt instanceof Invoke call && call.isStatic()
+                    && noBase.contains(call.getMethodRef().resolveNullable())) {
+                continue;
+            }
+            if (stmt instanceof SwitchStmt jump) {
+                for (var option : jump.getCaseTargets()) pending.add(option.second().getIndex());
+                pending.add(jump.getDefaultTarget().getIndex());
+            }
+            int target = LoopHint.target(stmt);
+            if (target >= 0) pending.add(target);
+            if (stmt.canFallThrough()) pending.add(pc + 1);
+        }
+        return false;
     }
 
     private void visit(JMethod method) {
@@ -45,6 +86,10 @@ final class ContractInference {
                 var target = call.getMethodRef().resolveNullable();
                 if (eligible.contains(target)) visit(target);
             }
+        }
+        if (noBase.contains(method)) {
+            System.out.println("CONTRACT " + method.getName() + " UNKNOWN no non-recursive return");
+            return;
         }
         var options = templates(method);
         if (prove(method, options, null)) return;

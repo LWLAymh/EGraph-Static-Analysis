@@ -65,7 +65,15 @@ interface Expr {
         }
 
         Expr atom() {
-            if (take('-')) return new BinaryExpr(Op.SUB, new Literal(0), atom());
+            if (take('-')) {
+                // -2147483648 是合法的 int，正的 2147483648 却会溢出。
+                // 数字与负号一起解析，其他表达式仍表示为 0 - expr。
+                while (pos < text.length() && Character.isWhitespace(text.charAt(pos))) pos++;
+                int start = pos;
+                while (pos < text.length() && Character.isDigit(text.charAt(pos))) pos++;
+                if (pos != start) return new Literal(Integer.parseInt("-" + text.substring(start, pos)));
+                return new BinaryExpr(Op.SUB, new Literal(0), atom());
+            }
             if (take('(')) {
                 Expr x = sum();
                 if (!take(')')) throw new IllegalArgumentException("missing )");

@@ -35,13 +35,13 @@ final class ContractVerifier {
     }
 
     private record Path(int pc, Map<Var, Id> locals, Map<Var, Id> entry, IntEGraph graph,
-                        Caller caller, boolean recursive) {
+                        Caller caller, boolean recursive, Map<Id, String> blockedCalls) {
         Path next(int target) {
-            return new Path(target, locals, entry, graph, caller, recursive);
+            return new Path(target, locals, entry, graph, caller, recursive, blockedCalls);
         }
 
         Path branch(int target) {
-            return new Path(target, new HashMap<>(locals), entry, graph, caller, recursive);
+            return new Path(target, new HashMap<>(locals), entry, graph, caller, recursive, blockedCalls);
         }
 
         Path equalEdge(int target, Id a, Id b, Map<Id, Inverse> inverses) {
@@ -58,9 +58,12 @@ final class ContractVerifier {
                     fork.graph.apply(inverse.op, fork.copy(operand), fork.graph.literal(inverse.k), false);
                 }
             }
+            // 诊断与具体的未知调用结果绑定。复制图后，旧图的 ID 不能用于查找。
+            var blocked = new IdentityHashMap<Id, String>();
+            blockedCalls.forEach((id, reason) -> blocked.put(fork.copy(id), reason));
             fork.graph.assumeEqual(fork.copy(a), fork.copy(b));
             return new Path(target, values, inputs, fork.graph,
-                    caller == null ? null : caller.copy(fork), recursive);
+                    caller == null ? null : caller.copy(fork), recursive, blocked);
         }
     }
 
@@ -73,8 +76,8 @@ final class ContractVerifier {
             Id a = read(path, cond.getOperand1());
             Id b = read(path, cond.getOperand2());
             var op = cond.getOperator();
-            if (IntEGraph.same(a, b) || (a.constant() != null && b.constant() != null)) {
-                int order = IntEGraph.same(a, b) ? 0 : Integer.compare(a.constant(), b.constant());
+            if (IntEGraph.same(a, b) || (a.exactConstant() != null && b.exactConstant() != null)) {
+                int order = IntEGraph.same(a, b) ? 0 : a.exactConstant().compareTo(b.exactConstant());
                 boolean take = switch (op) {
                     case EQ -> order == 0;
                     case NE -> order != 0;
@@ -88,6 +91,22 @@ final class ContractVerifier {
             }
             if (op == ConditionExp.Op.EQ || op == ConditionExp.Op.NE) {
                 boolean equalOnJump = op == ConditionExp.Op.EQ;
+                // int 回绕不影响 a == b 当且仅当 a - b == 0。不能根据差值的
+                // 正负推断 a < b。只在副本上探测，避免消耗后续证明的饱和预算。
+                if (a.exactConstant() == null && b.exactConstant() == null) {
+                    var fork = path.graph.new Fork();
+                    Id x = fork.copy(a), y = fork.copy(b);
+                    Id diff = fork.graph.apply(Op.SUB, x, y, false);
+                    // 纯模式的消去规则可能只识别 (x + k) - x。
+                    if (diff == null || diff.exactConstant() == null) {
+                        diff = fork.graph.apply(Op.SUB, y, x, false);
+                    }
+                    if (diff != null && diff.exactConstant() != null) {
+                        boolean equal = diff.exactConstant().signum() == 0;
+                        pending.push(path.next(equal == equalOnJump ? target : next));
+                        return;
+                    }
+                }
                 pending.push(path.next(equalOnJump ? next : target));
                 pending.push(path.equalEdge(equalOnJump ? target : next, a, b, inverses));
                 return;
@@ -114,7 +133,7 @@ final class ContractVerifier {
         for (Var param : ir.getParams()) entry.put(param, graph.fresh(param.getName() + "@entry"));
         for (var r : spec.requires()) r.assume(graph, entry::get);
         var pending = new ArrayDeque<Path>();
-        pending.push(new Path(0, new HashMap<>(entry), entry, graph, null, false));
+        pending.push(new Path(0, new HashMap<>(entry), entry, graph, null, false, new IdentityHashMap<>()));
         boolean hasBase = false;
         int budget = eligible.isEmpty() ? 4096 : 512;
         while (!pending.isEmpty()) {
@@ -130,14 +149,19 @@ final class ContractVerifier {
                     // 展开结束。返回值绑定到调用方，继续验证外层函数。
                     var locals = new HashMap<>(caller.locals);
                     locals.put(caller.result, actual);
-                    pending.push(new Path(caller.resume, locals, path.entry, path.graph, null, path.recursive));
+                    pending.push(new Path(caller.resume, locals, path.entry, path.graph,
+                            null, path.recursive, path.blockedCalls));
                     continue;
                 }
                 hasBase |= !path.recursive;
                 Id expected = spec.result().eval(path.graph, path.entry::get);
                 if (!IntEGraph.same(actual, expected)) {
-                    throw new IllegalArgumentException("return line " + stmt.getLineNumber()
-                            + " | goal " + path.graph.explainEquality(actual, expected));
+                    // 未能直接返回某个调用结果时，保留它未满足的前提及实际返回目标。
+                    // 即使同一路径遇到过其他阻塞，也不拿那些调用替代当前的诊断。
+                    String blocked = actual.exactConstant() == null ? path.blockedCalls.get(actual) : null;
+                    String goal = "return line " + stmt.getLineNumber()
+                            + " | goal " + path.graph.explainEquality(actual, expected);
+                    throw new IllegalArgumentException(blocked == null ? goal : blocked + " | " + goal);
                 }
             } else if (stmt instanceof Throw) {
                 continue;
@@ -149,13 +173,13 @@ final class ContractVerifier {
                 if (!stmt.canFallThrough() || stmt instanceof SwitchStmt) {
                     throw new IllegalArgumentException("unsupported jump");
                 }
-                if (!eligible.isEmpty() && stmt instanceof Invoke call && call.isStatic()
-                        && call.getResult() != null && call.getResult().getType() instanceof IntType) {
+                if (!eligible.isEmpty() && stmt instanceof Invoke call && call.isStatic()) {
                     var target = call.getMethodRef().resolveNullable();
                     if (target == spec.method()) {
-                        // 在递归边上允许代入自己的候选，仍需独立验证所有基例。
-                        path = new Path(pc, path.locals, path.entry, path.graph, caller, true);
-                    } else if (caller == null && eligible.contains(target) && !candidates.containsKey(target)
+                        // 即使调用方丢弃返回值，经过递归调用的路径也不能充当基例。
+                        path = new Path(pc, path.locals, path.entry, path.graph, caller, true, path.blockedCalls);
+                    } else if (call.getResult() != null && call.getResult().getType() instanceof IntType
+                            && caller == null && eligible.contains(target) && !candidates.containsKey(target)
                             && target.getIR().getExceptionEntries().isEmpty()) {
                         // f → g → f 时，验证 f 可以直接执行 g，完全不假设 g 的候选。
                         Map<Var, Id> inputs = new HashMap<>();
@@ -163,7 +187,8 @@ final class ContractVerifier {
                             inputs.put(target.getIR().getParam(i), read(path, call.getInvokeExp().getArg(i)));
                         }
                         var saved = new Caller(target, pc + 1, call.getResult(), path.locals);
-                        pending.push(new Path(0, inputs, path.entry, path.graph, saved, path.recursive));
+                        pending.push(new Path(0, inputs, path.entry, path.graph,
+                                saved, path.recursive, path.blockedCalls));
                         continue;
                     }
                 }
@@ -196,9 +221,16 @@ final class ContractVerifier {
                 // 包括递归和互递归。代入的是当前实参，不能把当前函数自己的
                 // ensures 当作本层 return 已经成立，也不在这里递归展开函数体。
                 var params = target.getIR().getParams();
-                term = callee.instantiate(graph,
-                        v -> read(path, call.getInvokeExp().getArg(params.indexOf(v))));
-                dependencies.add(target);
+                try {
+                    term = callee.instantiate(graph,
+                            v -> read(path, call.getInvokeExp().getArg(params.indexOf(v))));
+                    dependencies.add(target);
+                } catch (FunctionContract.UnprovedRequirement blocked) {
+                    // 此处不能使用摘要，但仍可验证调用方。每次调用独立生成未知值，
+                    // 同一个结果的两次读取仍相等，因此 z-z 可证为零。未用摘要不记依赖。
+                    term = graph.fresh(target.getName() + "@IR" + stmt.getIndex());
+                    path.blockedCalls.put(term, blocked.getMessage());
+                }
             }
         } else if (stmt instanceof AssignLiteral assign && assign.getRValue() instanceof IntLiteral n) {
             term = graph.literal(n.getValue());

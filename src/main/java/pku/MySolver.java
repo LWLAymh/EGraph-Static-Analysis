@@ -1,5 +1,6 @@
 package pku;
 
+import java.math.BigInteger;
 import java.util.TreeMap;
 import java.util.Map;
 import java.util.HashMap;
@@ -18,11 +19,14 @@ import pascal.taie.ir.stmt.*;
 import pascal.taie.language.classes.JMethod;
 import pascal.taie.language.classes.JField;
 import pascal.taie.language.classes.JClass;
-import pascal.taie.language.classes.Subsignature;
 import pascal.taie.language.type.ClassType;
 import pascal.taie.language.type.ReferenceType;
 import pascal.taie.language.type.Type;
 import pascal.taie.language.type.ArrayType;
+import pascal.taie.language.type.IntType;
+import pascal.taie.language.type.ByteType;
+import pascal.taie.language.type.ShortType;
+import pascal.taie.language.type.CharType;
 
 // 阅读路线：先看文件末尾 solve()，再看 CombinedAnalysis.solve() 和 step_joint()。
 // 所有输入使用同一种 JointState，纯整数程序只是不使用其中的堆分量。
@@ -210,13 +214,23 @@ public final class MySolver {
         if(l==0||r==0)return Optional.empty();
         return Optional.of(new SignPair(l, r));
     }
+    private static final int CALL_DEPTH = 3;
+    // 小循环的前几轮按访问次数分开分析。
+    private record Visit(int header, int exit, int count) {}
+
     // 一个方法上下文：最近三个调用语句。用 Invoke 对象区分不同方法中的同号语句。
     // 这是 Map 的键：同一方法由不同调用历史到达时，形参和局部变量可分开分析。
     // 调用历史从旧到新排列，call_context 负责保留最后三项；record 本身不自动截断。
-    record MethodContext(JMethod method, List<Invoke> calls, LoopHint.Partition partition) {
+    record MethodContext(JMethod method, List<Invoke> calls, LoopHint.Partition partition,
+            List<Visit> visits) {
+        MethodContext(JMethod method, List<Invoke> calls, LoopHint.Partition partition) {
+            this(method, calls, partition, List.of());
+        }
+
         MethodContext {
             // Map 的键不能在插入后改变，因此保存不可修改的列表。
             calls = List.copyOf(calls);
+            visits = List.copyOf(visits);
         }
     }
 
@@ -224,101 +238,45 @@ public final class MySolver {
     // 队列只存待处理的位置，输入状态放在 JointMethod.inputs 中；出队时读取最新合流结果。
     record AnalysisNode(MethodContext context, int stmtIndex) {}
 
-    // 只帮助解析调用目标，不维护另一套程序状态或分析 worklist。
-    // static 嵌套类不依赖外部实例；final 字段不能重新绑定，但 Map 内容仍可修改。
-    private static final class CallResolver {
-        private final List<JClass> applicationClasses =
-                World.get().getClassHierarchy().applicationClasses().toList();
-        private final Map<Invoke, Set<JMethod>> callTargets = new HashMap<>();
-
-        // 从候选类沿父类和接口向上搜索声明类型，支持间接实现；visited 防止重复访问。
-        // 这里的类型搜索队列与程序分析的 worklist 无关。
-        private boolean is_subtype(JClass candidate, JClass declared) {
-            Queue<JClass> pending = new ArrayDeque<>();
-            Set<JClass> visited = new HashSet<>();
-            pending.offer(candidate);
-            while (!pending.isEmpty()) {
-                JClass current = pending.poll();
-                if (!visited.add(current)) {
-                    continue;
-                }
-                if (current.equals(declared)) {
-                    return true;
-                }
-                if (current.getSuperClass() != null) {
-                    pending.offer(current.getSuperClass());
-                }
-                pending.addAll(current.getInterfaces());
-            }
-            return false;
-        }
-
-        // 先找实际候选类中的实现，再沿父类查找；按 Subsignature 区分重载，不能只比较名字。
-        private JMethod lookup_method(JClass candidate, Subsignature signature) {
-            for (JClass current = candidate; current != null; current = current.getSuperClass()) {
-                JMethod method = current.getDeclaredMethod(signature);
-                if (method != null && !method.isAbstract() && !method.isStatic()) {
-                    return method;
-                }
-            }
-            return null;
-        }
-
-        // 静态与 special 调用可直接解析，构造器和 super 调用必须保持指定实现。
-        // 这里保留 CHA 辅助；联合虚调用主要由 joint_targets 按实际候选对象类型解析。
-        private Set<JMethod> resolve_targets(Invoke call) {
-            return callTargets.computeIfAbsent(call, key -> {
-                if (key.isStatic() || key.isSpecial()) {
-                    // 构造器、super 调用等使用指定实现，不能按虚调用展开。
-                    return Set.of(key.getMethodRef().resolve());
-                }
-                Set<JMethod> targets = new HashSet<>();
-                if (key.getInvokeExp() instanceof InvokeInstanceExp instance
-                        && instance.getBase().getType() instanceof ClassType type) {
-                    JClass declared = type.getJClass();
-                    for (var candidate : applicationClasses) {
-                        if (!candidate.isAbstract() && !candidate.isInterface()
-                                && is_subtype(candidate, declared)) {
-                            JMethod target = lookup_method(candidate,
-                                    key.getMethodRef().getSubsignature());
-                            if (target != null) {
-                                targets.add(target);
-                            }
-                        }
-                    }
-                }
-                return targets;
-            });
-        }
-    }
-
     // 联合值同时携带整数符号、引用对象集合及 null 的可能性。
     // sign 是整数可能符号，refs 是抽象对象编号集合，nullable 表示可能为 null。
     // term 是整数值的等价类句柄，null 表示没有等式证明。引用不使用 term。
     // original 保留条件压缩前的表达式。若 a == 2 的真边上 a 被收窄成 2，
     // a 仍然等于原来的表达式。合流后可以据此找回两条路径都成立的等式。
     private record JointValue(int sign, Set<Integer> refs, boolean nullable,
-            IntEGraph.Id term, IntEGraph.Id original) {
+            IntEGraph.Id term, IntEGraph.Id original, IntRange range) {
         JointValue(int sign, Set<Integer> refs, boolean nullable) {
-            this(sign, refs, nullable, null, null);
+            this(sign, refs, nullable, null, null, IntRange.forSign(sign));
         }
 
-        JointValue(int sign, Set<Integer> refs, boolean nullable, IntEGraph.Id term) {
-            this(sign, refs, nullable, term, null);
+        JointValue also(IntEGraph.Id other) {
+            if (other == null || sign == 0 || IntEGraph.same(term, other)) return this;
+            return new JointValue(sign, refs, nullable, term, other, range);
+        }
+
+        IntEGraph.Id alternate() {
+            return original == null ? term : original;
         }
 
         JointValue narrowedFrom(JointValue before) {
             var base = before.original != null ? before.original : before.term;
             if (sign == 0 || base == null || IntEGraph.same(base, term)) return this;
-            return new JointValue(sign, refs, nullable, term, base);
+            return also(base);
         }
 
         private boolean knows(IntEGraph.Id id) {
             return IntEGraph.same(term, id) || IntEGraph.same(original, id);
         }
 
+        BigInteger exactConstant() {
+            if (term != null && term.exactConstant() != null) return term.exactConstant();
+            return range.lo() == range.hi() ? BigInteger.valueOf(range.lo()) : null;
+        }
+
+        // switch 标签和循环计数器只接受 int。不能把数学整数的高位截掉再匹配。
         Integer constant() {
-            return term == null ? null : term.constant();
+            var n = exactConstant();
+            return n != null && n.bitLength() < Integer.SIZE ? n.intValue() : null;
         }
 
         private static final JointValue BOTTOM = new JointValue(0, Set.of(), false);
@@ -339,7 +297,7 @@ public final class MySolver {
             var common = other.knows(term) ? term : null;
             var base = other.knows(original) ? original : null;
             return new JointValue(sign | other.sign, objects, nullable || other.nullable,
-                    common != null ? common : base, common != null ? base : null);
+                    common != null ? common : base, common != null ? base : null, range.join(other.range));
         }
     }
 
@@ -356,18 +314,62 @@ public final class MySolver {
     // 唯一分析引擎；非 static 内部类可以直接调用外层的符号算术、条件辅助函数。
     // 对象编号/类型/输出标号表属于整次分析；每条语句的值快照放在 JointState。
     private final class CombinedAnalysis {
-        private final CallResolver hierarchy;
-        // 默认启用。通过 -Dpku.egraph=false 可在相同 JAR 上复现原分析。
+        // 负编号留给分析入口已有的堆对象，-1 仍表示静态字段。
+        private static final int ARG_ARRAY = -2;
+        private static final int ARG_STRING = -3;
+        private static final int CLASS_OBJECT = -4;
+        // 关闭等式引擎时，基线仍保留整数区间与小循环分区。
         private final boolean useGraph = Boolean.parseBoolean(System.getProperty("pku.egraph", "true"));
         private final IntEGraph graph = new IntEGraph();
         private Map<Integer, LoopHint> loops = Map.of();
         private Map<JMethod, FunctionContract> contracts = Map.of();
         private final Map<Integer, String> skippedContracts = new TreeMap<>();
 
-        // Partition only concrete counter values. An unexpected or unknown value
-        // gets its own ordinary merged state instead of dropping a feasible path.
+        // 有界地分开小循环的前几次迭代。若把 i 和 x 都在第一次回边就合流，
+        // i < 4 无法阻止 x++ 的区间一直扩大到 int 上界，最终误报可能溢出。
+        // 计数达到上限后继续合流、迭代到不动点，不丢弃任何回边。
+        private static final int MAX_VISITS = 8;
+        private static final int MAX_NESTING = 2;
+        private final Map<Integer, If> headers = new HashMap<>();
+
+        private void indexLoops(IR ir) {
+            for (Stmt stmt : ir) {
+                int t = LoopHint.target(stmt);
+                if (t >= 0 && t < stmt.getIndex() && ir.getStmt(t) instanceof If guard
+                        && LoopHint.target(guard) > stmt.getIndex()) {
+                    headers.put(t, guard);
+                }
+            }
+        }
+
+        private boolean small(JointValue value) {
+            return value.sign() != 0 && value.range().lo() >= -MAX_VISITS
+                    && value.range().hi() <= MAX_VISITS;
+        }
+
+        private List<Visit> visits(List<Visit> active, int index, JointState state, LoopHint hint) {
+            var guard = headers.get(index);
+            if (active.isEmpty() && guard == null) return active;
+            var result = new ArrayList<Visit>(active.size() + 1);
+            int count = 0;
+            for (var visit : active) {
+                if (visit.header() == index) count = visit.count() + 1;
+                else if (visit.header() < index && index < visit.exit()) result.add(visit);
+            }
+            // 用户或推断得到的有限集合沿用原先的分区，它还会区分堆对象。
+            if (guard != null && result.size() < MAX_NESTING && (hint == null || hint.counter == null)) {
+                var cond = guard.getCondition();
+                if (count > 0 || small(value(state, cond.getOperand1()))
+                        && small(value(state, cond.getOperand2()))) {
+                    result.add(new Visit(index, LoopHint.target(guard), Math.min(count, MAX_VISITS)));
+                }
+            }
+            return result;
+        }
+
+        // 分区只用于区分状态，计数器未知或超出候选集合时仍会传播这条路径。
         private MethodContext partition(MethodContext context, int index, JointState state) {
-            if (loops.isEmpty() || !context.calls().isEmpty()) return context;
+            if (context.method() != World.get().getMainMethod()) return context;
             var key = context.partition();
             if (key != null && (index < key.header() || index >= loops.get(key.header()).exit)) {
                 key = null;
@@ -377,25 +379,63 @@ public final class MySolver {
                 Integer n = value(state, hint.counter).constant();
                 key = n != null && hint.values.contains(n) ? new LoopHint.Partition(index, n) : null;
             }
-            return java.util.Objects.equals(key, context.partition()) ? context
-                    : new MethodContext(context.method(), context.calls(), key);
+            var path = visits(context.visits(), index, state, hint);
+            return java.util.Objects.equals(key, context.partition()) && path.equals(context.visits()) ? context
+                    : new MethodContext(context.method(), context.calls(), key, path);
+        }
+
+        // 抽象调用上下文可能代表许多次动态执行。截断过的调用链、循环内的
+        // 调用点都无法保证是唯一一次调用，此时不能把它们的值命名为同一个 S。
+        private final Map<Invoke, Boolean> singleCallSites = new HashMap<>();
+
+        private boolean singleInvocation(List<Invoke> calls) {
+            if (calls.size() >= CALL_DEPTH) return false;
+            for (var call : calls) {
+                if (!singleCallSites.computeIfAbsent(call, site -> {
+                    var ir = site.getContainer().getIR();
+                    if (!ir.getExceptionEntries().isEmpty()) return false;
+                    for (Stmt stmt : ir) {
+                        if (stmt.getIndex() < site.getIndex()) continue;
+                        if (stmt instanceof SwitchStmt) return false;
+                        int target = LoopHint.target(stmt);
+                        if (target >= 0 && target <= site.getIndex()) return false;
+                    }
+                    return true;
+                })) return false;
+            }
+            return true;
         }
 
         // The guard's exit edge still has the loop-head values. A break can
         // follow mutations and reaches the same successor without this binding.
         private void bindExit(AnalysisNode node, JointState out) {
-            if (!node.context().calls().isEmpty()) return;
+            if (node.context().method() != World.get().getMainMethod()) return;
             LoopHint hint = loops.get(node.stmtIndex());
-            if (hint == null) return;
-            for (var item : hint.exitTerms().entrySet()) {
+            var calls = node.context().calls();
+            if (hint == null || hint.equations.isEmpty() || !singleInvocation(calls)) return;
+            LoopHint.Exit exit;
+            try {
+                exit = hint.exit(graph, calls);
+            } catch (IllegalArgumentException budget) {
+                // 新上下文可能再也装不下独立的出口项，保留原始工作列表结果。
+                return;
+            }
+            var projected = hint.exitTerms(exit, graph, v -> value(out, v).term());
+            for (var item : projected.entrySet()) {
                 Var variable = item.getKey();
-                int sign = value(out, variable).sign();
-                if (sign == 0) continue;
-                // Even the first zero-iteration exit needs the same symbolic basis.
-                // Collapsing a zero sign to literal 0 here loses the relation at join.
+                JointValue old = value(out, variable);
+                if (old.sign() == 0) continue;
+                var basis = exit.visible().get(variable);
                 var term = item.getValue();
-                out.locals.put(variable.getIndex(), term.constant() == null
-                        ? new JointValue(sign, Set.of(), false, term) : integer(term.constant()));
+                // 即使循环内写过 n，n++ 后再 n-- 也可能已恢复原表达式。
+                // 当前状态已有有效项时，不能只因为语法上写过就用新符号替换它。
+                if (old.term() != null && (!hint.isModified(variable)
+                        || (IntEGraph.same(term, basis) && basis.exactConstant() == null))) {
+                    out.locals.put(variable.getIndex(), old.also(basis));
+                    continue;
+                }
+                var next = number(old.sign(), term, old.range()).also(basis);
+                out.locals.put(variable.getIndex(), next);
             }
         }
         private final Map<JointHeap, Integer> heaps = new HashMap<>();
@@ -420,6 +460,17 @@ public final class MySolver {
             final Set<Integer> allocated = new HashSet<>();
             // 一个编号可能汇总多个对象时，后续写入必须保守保留旧的可能值。
             final Set<Integer> repeated = new HashSet<>();
+            final Set<JClass> initialized = new HashSet<>();
+            final Set<JClass> mayInitialize = new HashSet<>();
+
+            void applyEffects(JointState exit) {
+                origins.clear();
+                memory.putAll(exit.memory);
+                allocated.addAll(exit.allocated);
+                repeated.addAll(exit.repeated);
+                initialized.addAll(exit.initialized);
+                mayInitialize.addAll(exit.mayInitialize);
+            }
 
             // 复制 Map/Set 容器，后继修改副本不改动前驱或其他分支；不可变 JointValue 可以共享。
             // 所以这里不是对整个 Java 对象图递归深拷贝。
@@ -430,6 +481,8 @@ public final class MySolver {
                 out.memory.putAll(memory);
                 out.allocated.addAll(allocated);
                 out.repeated.addAll(repeated);
+                out.initialized.addAll(initialized);
+                out.mayInitialize.addAll(mayInitialize);
                 return out;
             }
 
@@ -484,6 +537,8 @@ public final class MySolver {
                 // 第 5 步：最后合并对象存在性与汇总标记。|= 会执行右侧 addAll；即使 changed 已为 true，也不能漏合并集合。
                 changed |= allocated.addAll(other.allocated);
                 changed |= repeated.addAll(other.repeated);
+                changed |= initialized.retainAll(other.initialized);
+                changed |= mayInitialize.addAll(other.mayInitialize);
                 // 第 6 步：把变化标志交给 propagate 或 return_joint，决定是否唤醒后继或调用者。
                 return changed;
             }
@@ -504,28 +559,45 @@ public final class MySolver {
             }
         }
 
-        CombinedAnalysis(CallResolver hierarchy) {
-            this.hierarchy = hierarchy;
+        // main 的 args 是真实的非空数组。参数元素可能为空，也可能是任意字符串。
+        // 数组本身有唯一身份，未知字符串以一个摘要对象保守表示。
+        private JointState entryState(IR ir) {
+            var entry = new JointState();
+            var args = ir.getParam(0);
+            var type = (ArrayType) args.getType();
+            heapTypes.put(ARG_ARRAY, type);
+            heapTypes.put(ARG_STRING, type.elementType());
+            entry.locals.put(args.getIndex(), new JointValue(0, Set.of(ARG_ARRAY), false));
+            entry.repeated.add(ARG_STRING);
+            entry.repeated.add(CLASS_OBJECT);
+            var element = new JointValue(0, Set.of(ARG_STRING), true);
+            entry.memory.put(new HeapCell(ARG_ARRAY, null, 0), element);
+            entry.memory.put(new HeapCell(ARG_ARRAY, null, 1), element);
+            return entry;
         }
 
-        // 依据字段/数组元素类型给出默认值：引用为 null，实验整数为零；默认初始化按需读取。
         private JointValue default_value(HeapCell cell) {
             Type type = cell.field() != null ? cell.field().getType()
                     : ((ArrayType) heapTypes.get(cell.object())).elementType();
             return type instanceof ReferenceType ? JointValue.NULL : integer(0);
         }
 
+        // 字符串和类字面量都是非空对象。按运行时类型汇总，不能当作 null。
+        private JointValue literalValue(Literal literal) {
+            if (literal instanceof IntLiteral i) return integer(i.getValue());
+            if (literal instanceof NullLiteral) return JointValue.NULL;
+            if (literal instanceof StringLiteral || literal instanceof ClassLiteral) {
+                int id = literal instanceof StringLiteral ? ARG_STRING : CLASS_OBJECT;
+                heapTypes.put(id, literal.getType());
+                return new JointValue(0, Set.of(id), false);
+            }
+            return new JointValue(7, Set.of(), false);
+        }
+
         // 先查 Var 自带的常量元数据，再查 locals；IR 常量实参同样由 Var 承载。
         // 只有 isConst() 为真才能调用 getConstValue()，普通局部变量不一定带常量元数据。
         private JointValue value(JointState state, Var var) {
-            if (var.isConst()) {
-                if (var.getConstValue() instanceof IntLiteral literal) {
-                    return integer(literal.getValue());
-                }
-                if (var.getConstValue() instanceof NullLiteral) {
-                    return JointValue.NULL;
-                }
-            }
+            if (var.isConst()) return literalValue(var.getConstValue());
             return state.locals.getOrDefault(var.getIndex(), JointValue.BOTTOM);
         }
 
@@ -572,7 +644,7 @@ public final class MySolver {
         private MethodContext call_context(MethodContext caller, Invoke call, JMethod target) {
             var history = new ArrayList<>(caller.calls());
             history.add(call);
-            if (history.size() > 3) {
+            if (history.size() > CALL_DEPTH) {
                 history.remove(0);
             }
             return new MethodContext(target, history, caller.partition());
@@ -697,42 +769,35 @@ public final class MySolver {
             }
         }
 
-        private JointValue integer(int number) {
-            return new JointValue(Num2Set(number), Set.of(), false,
-                    useGraph ? graph.literal(number) : null);
+        private JointValue integer(int n) {
+            return new JointValue(Num2Set(n), Set.of(), false,
+                    useGraph ? graph.literal(n) : null, null, IntRange.point(n));
         }
 
-        // 在原符号域上叠加等式信息。底值仍为底，不能凭恒等式创造可达路径。
-        private JointValue number(int sign, IntEGraph.Id term) {
+        private JointValue integer(BigInteger n) {
+            if (n.bitLength() < Integer.SIZE) return integer(n.intValue());
+            return new JointValue(Num2Set(n.signum()), Set.of(), false,
+                    useGraph ? graph.literal(n) : null, null, IntRange.point(n));
+        }
+
+        private JointValue number(int sign, IntEGraph.Id term, IntRange range) {
             if (sign == 0) return JointValue.BOTTOM;
-            if (term != null && term.constant() != null) {
-                return integer(term.constant());
+            if (term != null && term.exactConstant() != null) return integer(term.exactConstant());
+            if (IntEGraph.same(term, graph.inputLength)) sign &= 5;
+            sign &= range.signs();
+            if (sign == 0) return JointValue.BOTTOM;
+            range = range.intersect(IntRange.forSign(sign));
+            if (range.lo() == range.hi()) {
+                // 保留从循环不变量得到的表达式。当前迭代的单点值在后续合流中可能扩大。
+                return integer(BigInteger.valueOf(range.lo())).also(term);
             }
-            if (IntEGraph.same(term, graph.inputLength)) {
-                sign &= 5;
-            }
-            if (sign == 1) {
-                // 首次到达出口时 y*y 可能暂时为零。若先折叠为常量，再计算
-                // x*x + y*y 就会丢掉已验证的关系。保留符号项供下一条 IR 使用。
-                if (term != null && term.dependsOnLoop()) {
-                    return new JointValue(1, Set.of(), false, term, graph.literal(0));
-                }
-                if (term != null && !loops.isEmpty()) {
-                    return new JointValue(1, Set.of(), false, graph.literal(0), term);
-                }
-                return integer(0);
-            }
-            return new JointValue(sign, Set.of(), false, term);
+            return new JointValue(sign, Set.of(), false, term, null, range);
         }
 
-        private JointValue arithmetic(ArithmeticExp exp, JointState state) {
-            Var x = exp.getOperand1();
-            Var y = exp.getOperand2();
-            JointValue a = value(state, x);
-            JointValue b = value(state, y);
-            int left = a.sign();
-            int right = b.sign();
-            var op = exp.getOperator();
+        // 原项和投影项在当前路径上都有效，但不能把它们 union 到全局图。
+        // 对两套表示分别做同一个运算，避免用局部等式污染其他路径。
+        private JointValue compute(IntEGraph.Op op, JointValue a, JointValue b, boolean sameRead) {
+            int left = a.sign(), right = b.sign();
             int sign = switch (op) {
                 case ADD -> AddSet(left, right);
                 case SUB -> SubSet(left, right);
@@ -740,38 +805,106 @@ public final class MySolver {
                 case DIV -> DivSet(left, right & 6);
                 case REM -> RemSet(left, right & 6);
             };
-            boolean partial = op == ArithmeticExp.Op.DIV || op == ArithmeticExp.Op.REM;
-            if (!useGraph || sign == 0 || (partial && canZ(right))) {
-                return new JointValue(sign, Set.of(), false);
+            if (sign == 0) return JointValue.BOTTOM;
+            IntRange range = a.range().apply(op, b.range());
+            if (!IntEGraph.OVERFLOW && op == IntEGraph.Op.MUL
+                    && (sameRead || IntEGraph.same(a.term(), b.term()))) {
+                // 两个因子是同一个值。数学整数的平方非负，Java int 的平方可能回绕为负。
+                sign &= 5;
             }
-            // 即使 x 与 y 的符号集合相同，也不能据此认为它们相等。
-            var term = graph.apply(IntEGraph.Op.valueOf(op.name()), a.term(), b.term(), x.equals(y));
-            if (IntEGraph.same(term, a.term())) return a;
-            if (IntEGraph.same(term, b.term())) return b;
-            return number(sign, term);
+            if (range == null) {
+                sign = 7; // 模 2^32 回绕可能使符号翻转，交给等式引擎进一步化简。
+                range = IntRange.ANY;
+            } else if (range.lo() == range.hi()) {
+                sign = range.signs();
+            }
+            if (!useGraph || ((op == IntEGraph.Op.DIV || op == IntEGraph.Op.REM) && canZ(right))) {
+                return number(sign, null, range);
+            }
+            var term = graph.apply(op, a.term(), b.term(), sameRead);
+            if (a.original() == null && b.original() == null) {
+                if (IntEGraph.same(term, a.term())) return a;
+                if (IntEGraph.same(term, b.term())) return b;
+                return number(sign, term, range);
+            }
+            // 即使当前路径上 0*0 的结果与某个操作数相同，也要同步构造
+            // 备选项 x*x。下次迭代的 x 可能非零，合流仍需识别同一个表达式。
+            var other = graph.apply(op, a.alternate(), b.alternate(), sameRead);
+            // 两种等价表示若给出矛盾的常数，不能让备用值覆盖数值域的确定结果。
+            var alternate = other == null ? null : other.exactConstant();
+            if (alternate != null && (IntRange.point(alternate).intersect(range) == null
+                    || (sign & Num2Set(alternate.signum())) == 0)) {
+                return number(sign, term, range);
+            }
+            if (term == null || alternate != null) {
+                return number(sign, other, range).also(term);
+            }
+            return number(sign, term, range).also(other);
+        }
+
+        private JointValue arithmetic(ArithmeticExp exp, JointState state) {
+            Var x = exp.getOperand1(), y = exp.getOperand2();
+            return compute(IntEGraph.Op.valueOf(exp.getOperator().name()),
+                    value(state, x), value(state, y), x.equals(y));
         }
 
         private JointValue unary(UnaryExp exp, JointState in) {
             if (exp instanceof NegExp neg) {
-                JointValue operand = value(in, neg.getOperand());
-                var term = useGraph ? graph.apply(IntEGraph.Op.SUB,
-                        graph.literal(0), operand.term(), false) : null;
-                return number(NegSet(operand.sign()), term);
+                return compute(IntEGraph.Op.SUB, integer(0), value(in, neg.getOperand()), false);
             }
-            if (useGraph && exp instanceof ArrayLengthExp length) {
+            if (exp instanceof ArrayLengthExp length) {
                 Var base = length.getBase();
-                // 只有入口的原始 args.length 是这个全局符号，普通数组的长度不能混入。
-                if (base.getMethod().equals(World.get().getMainMethod())
-                        && base.equals(base.getMethod().getIR().getParam(0))
-                        && !in.locals.containsKey(base.getIndex())) {
-                    return number(5, graph.inputLength);
+                if (useGraph && value(in, base).refs().equals(Set.of(ARG_ARRAY))) {
+                    return number(5, graph.inputLength, IntRange.NONNEGATIVE);
                 }
+                return new JointValue(5, Set.of(), false);
             }
-            return new JointValue(5, Set.of(), false);
+            return new JointValue(7, Set.of(), false);
         }
 
-        // 普通语句转移：复制执行前快照，再更新局部值、字段、数组或分配信息。
-        // 分支、普通调用、return 由 step_joint 单独处理；Benchmark 标记本身不改变程序值。
+        private JointValue instanceOf(InstanceOfExp expr, JointState state) {
+            var ref = value(state, expr.getValue());
+            var types = World.get().getTypeSystem();
+            // Java 的 null instanceof T 恒为 false。对于合流的引用逐个检查具体类型。
+            int sign = ref.nullable() ? 1 : 0;
+            for (int id : ref.refs()) {
+                var type = heapTypes.get(id);
+                if (type == null) sign |= 5;
+                else sign |= types.isSubtype(expr.getCheckedType(), type) ? 4 : 1;
+            }
+            if (sign == 1 || sign == 4) return integer(sign == 1 ? 0 : 1);
+            return number(5, null, new IntRange(0, 1));
+        }
+
+        private JointValue castValue(CastExp cast, JointValue value) {
+            Type type = cast.getCastType();
+            if (type instanceof ReferenceType || value.equals(JointValue.BOTTOM)) return value;
+            Type source = cast.getValue().getType();
+            if (type instanceof IntType && (source instanceof IntType || source instanceof ByteType
+                    || source instanceof ShortType || source instanceof CharType)) {
+                return value;
+            }
+            int low, high;
+            if (type instanceof ByteType) {
+                low = Byte.MIN_VALUE;
+                high = Byte.MAX_VALUE;
+            } else if (type instanceof ShortType) {
+                low = Short.MIN_VALUE;
+                high = Short.MAX_VALUE;
+            } else if (type instanceof CharType) {
+                low = Character.MIN_VALUE;
+                high = Character.MAX_VALUE;
+            } else {
+                return new JointValue(7, Set.of(), false);
+            }
+            if (value.range().lo() >= low && value.range().hi() <= high) return value;
+            var n = value.exactConstant();
+            if (n != null) return integer(type instanceof ByteType ? (int) n.byteValue()
+                    : type instanceof ShortType ? (int) n.shortValue() : (char) n.intValue());
+            // 窄化转换可能截掉高位。即使原项已知，也不能沿用它的等价类。
+            return number(7, null, new IntRange(low, high));
+        }
+
         private JointState transfer_joint(MethodContext context, Stmt stmt, JointState in) {
             // 第 1 步：复制执行前状态，所有写入落到 out；读取操作数仍用 in，模拟一次赋值的先读后写。
             // 例如 x = -x，右侧要读旧 x，而不是刚写入的新 x。
@@ -786,10 +919,7 @@ public final class MySolver {
             // 第 3 步：按 IR 的具体语句类型处理。一条 stmt 只进入下面某一个分支。
             if (stmt instanceof AssignLiteral assign) {
                 // 常量赋值，例如 x = -2：Num2Set 把具体整数变成符号位；引用常量 null 使用 JointValue.NULL。
-                JointValue literal = assign.getRValue() instanceof IntLiteral number
-                        ? integer(number.getValue())
-                        : JointValue.NULL;
-                // getLValue 是左侧 Var，getIndex 是它在本方法内的编号；put 会覆盖该变量的旧抽象值。
+                JointValue literal = literalValue(assign.getRValue());
                 out.locals.put(assign.getLValue().getIndex(), literal);
             } else if (stmt instanceof Copy copy) {
                 // 复制赋值，例如 y = x：复制的是 x 的抽象值，对象引用复制后仍可能指向同一个对象。
@@ -799,9 +929,12 @@ public final class MySolver {
                 if (origin != null) {
                     out.origins.put(copy.getLValue().getIndex(), origin);
                 }
+            } else if (stmt instanceof InstanceOf test) {
+                out.locals.put(test.getLValue().getIndex(), instanceOf(test.getRValue(), in));
             } else if (stmt instanceof Cast cast) {
                 // 类型转换分支：当前模型沿用操作数的符号/引用信息，不在此细分转换后的取值。
-                out.locals.put(cast.getLValue().getIndex(), value(in, cast.getRValue().getValue()));
+                var exp = cast.getRValue();
+                out.locals.put(cast.getLValue().getIndex(), castValue(exp, value(in, exp.getValue())));
             // new 给出身份和默认值；之后的构造器 Invoke 才执行字段初始化赋值。
             } else if (stmt instanceof New allocation) {
                 // new 分支第 1 步：取分配表达式的类型，再按分配位置和调用上下文获取抽象对象编号。
@@ -909,10 +1042,9 @@ public final class MySolver {
             int result = 0;
             for (int bit = 1; bit <= 4; bit <<= 1) {
                 if ((sign & bit) == 0) continue;
-                int lo = bit == 2 ? Integer.MIN_VALUE : bit == 1 ? 0 : 1;
-                int hi = bit == 4 ? Integer.MAX_VALUE : bit == 1 ? 0 : -1;
-                for (int order = Integer.compare(lo, bound);
-                        order <= Integer.compare(hi, bound); order++) {
+                IntRange bounds = IntRange.forSign(bit);
+                for (int order = Long.compare(bounds.lo(), bound);
+                        order <= Long.compare(bounds.hi(), bound); order++) {
                     if (matches(boundOnLeft ? -order : order, op, truth)) {
                         result |= bit;
                         break;
@@ -932,8 +1064,8 @@ public final class MySolver {
                 return common != 0 && matches(0, op, truth)
                         ? Optional.of(new SignPair(common, common)) : Optional.empty();
             }
-            if (x.constant() != null && y.constant() != null) {
-                return matches(Integer.compare(x.constant(), y.constant()), op, truth)
+            if (x.exactConstant() != null && y.exactConstant() != null) {
+                return matches(x.exactConstant().compareTo(y.exactConstant()), op, truth)
                         ? Optional.of(new SignPair(l, r)) : Optional.empty();
             }
             if (x.constant() != null) r = filter(r, x.constant(), true, op, truth);
@@ -967,11 +1099,17 @@ public final class MySolver {
                 // 不向全局图写入条件等式，否则另一条分支也会错误地认为 x == y。
                 if ((cond.getOperator() == ConditionExp.Op.EQ && truth)
                         || (cond.getOperator() == ConditionExp.Op.NE && !truth)) {
-                    if (a == null || y.constant() != null) a = b;
+                    if (a == null || y.exactConstant() != null) a = b;
                     else b = a;
                 }
-                out.locals.put(left.getIndex(), number(selected.get().left(), a).narrowedFrom(x));
-                out.locals.put(right.getIndex(), number(selected.get().right(), b).narrowedFrom(y));
+                var l = x.range().refine(cond.getOperator(), truth, true, y.range());
+                var r = y.range().refine(cond.getOperator(), truth, false, x.range());
+                if (l == null || r == null) return null;
+                JointValue lhs = number(selected.get().left(), a, l).narrowedFrom(x);
+                JointValue rhs = number(selected.get().right(), b, r).narrowedFrom(y);
+                if (lhs.sign() == 0 || rhs.sign() == 0) return null;
+                out.locals.put(left.getIndex(), lhs);
+                out.locals.put(right.getIndex(), rhs);
                 // 若操作数来自仍有效的唯一字段/数组读取，把约束反馈到堆及其他等值局部量，后续重新读取也能利用条件。
                 refine_origin(out, left, out.locals.get(left.getIndex()));
                 refine_origin(out, right, out.locals.get(right.getIndex()));
@@ -1025,20 +1163,40 @@ public final class MySolver {
         // 这里体现指向结果对调用图的反馈，通常比按声明类型展开全部子类更精确。
         private Set<JMethod> joint_targets(Invoke call, JointState state) {
             if (call.isStatic() || call.isSpecial()) {
-                return hierarchy.resolve_targets(call);
+                return Set.of(call.getMethodRef().resolve());
             }
+            // Tai-e 的分派同时搜索类、父类及接口的 default 方法。
             var exp = (InvokeInstanceExp) call.getInvokeExp();
+            var hierarchy = World.get().getClassHierarchy();
             Set<JMethod> targets = new HashSet<>();
             for (int object : value(state, exp.getBase()).refs()) {
-                if (heapTypes.get(object) instanceof ClassType type) {
-                    JMethod target = hierarchy.lookup_method(type.getJClass(),
-                            call.getMethodRef().getSubsignature());
-                    if (target != null) {
-                        targets.add(target);
+                var type = heapTypes.get(object);
+                if (type == null) continue;
+                var target = hierarchy.dispatch(type, call.getMethodRef());
+                if (target != null) {
+                    if (type instanceof ClassType cls && target.getDeclaringClass().isInterface()) {
+                        target = mostSpecificDefault(cls.getJClass(), target);
                     }
+                    targets.add(target);
                 }
             }
             return targets;
+        }
+
+        private boolean defaultMethod(JMethod method) {
+            return !method.isAbstract() && !method.isStatic() && !method.isPrivate();
+        }
+
+        // 框架分派可能返回遍历遇到的第一个接口实现。子接口覆盖时选择最具体的实现。
+        private JMethod mostSpecificDefault(JClass receiver, JMethod target) {
+            var classes = World.get().getClassHierarchy();
+            for (var candidate : classes.getAllSubclassesOf(target.getDeclaringClass())) {
+                if (!candidate.isInterface() || !classes.isSubclass(candidate, receiver)
+                        || !classes.isSubclass(target.getDeclaringClass(), candidate)) continue;
+                var method = candidate.getDeclaredMethod(target.getSubsignature());
+                if (method != null && defaultMethod(method)) target = method;
+            }
+            return target;
         }
 
         // 对每个目标传递 this、实参和堆，登记返回依赖，再使用已经发现的出口。
@@ -1047,19 +1205,17 @@ public final class MySolver {
             // 第 1 步：取调用表达式，用调用前状态解析可能目标。实例调用根据接收者真正可能指向的对象类型选实现。
             var exp = call.getInvokeExp();
             // 一次虚调用可能有多个目标；下面分别建立入口、读取出口，各目标的结果最终在同一调用后位置合流。
-            for (JMethod target : joint_targets(call, in)) {
-                // 第 2 步：处理实验范围内的目标类别。这里把非应用库方法视为不改变状态，适用于本实验使用的 Object 空构造器。
-                // 这不是任意 Java 库函数的通用模型；未知库函数若有副作用需要另加模型。
-                if (!target.getDeclaringClass().isApplication()) {
-                    // Object 的空构造器不改变堆。
-                    propagate(node.context(), node.stmtIndex() + 1, in);
+            var targets = joint_targets(call, in);
+            if (targets.isEmpty() && !call.getMethodRef().getDeclaringClass().isApplication()) {
+                externalReturn(node, call, in);
+            }
+            for (JMethod target : targets) {
+                // 第 2 步：库方法和 native 方法改用外部调用模型。
+                if (!target.getDeclaringClass().isApplication() || target.isNative()) {
+                    externalReturn(node, call, in);
                     continue;
                 }
-                // 没有可分析方法体的目标不能直接取 IR，因此跳过。
-                if (target.isAbstract() || target.isNative()) {
-                    continue;
-                }
-                // 第 3 步：追加当前调用位置并截取最近三项，组成被调方法的上下文；同一方法可有多个分析容器。
+                if (target.isAbstract()) continue;
                 MethodContext calleeContext = call_context(node.context(), call, target);
                 JointMethod callee = method(calleeContext);
                 // 被调返回信息变化时，即使调用处输入未变也必须重新唤醒当前节点。
@@ -1092,15 +1248,9 @@ public final class MySolver {
                 // 第 7 步：使用目前累计的被调结果恢复 caller。先复制调用前状态，保留 caller 自己的局部变量。
                 // 这是当前近似结果；callee 以后扩大结果时，反向依赖会让这里再算一次。
                 JointState out = in.copy();
-                // 调用可能写过堆，保守撤销当前堆等值证明，但不删除调用者的局部快照。
-                out.origins.clear();
-                // 把 callee 的出口堆效果带回；这里对已有键覆盖，而不是 join，才能体现唯一对象字段的强更新。
-                // 例如 callee 把 obj.f 从负改为正，当前路径返回后应使用新的正值。多条返回路径此前已在出口合流。
-                out.memory.putAll(callee.exit.memory);
-                // 同时带回被调中新建的对象，以及递归/循环中发现的汇总标记。
-                out.allocated.addAll(callee.exit.allocated);
-                out.repeated.addAll(callee.exit.repeated);
-                // 第 8 步：若调用语句有接收返回值的左侧，就写回它的局部编号；void 调用或丢弃返回值没有这个左侧。
+                // 返回后旧的堆读取来源失效，保留调用者已读到的局部值。
+                out.applyEffects(callee.exit);
+
                 if (call.getResult() != null) {
                     JointValue returned = callee.returned;
                     var contract = contracts.get(target);
@@ -1125,9 +1275,9 @@ public final class MySolver {
                         // 初次出现的出口可能只有基例，临时符号为零。此时仍要保留
                         // 2*n 这类通用项，否则调用后的运算会把首次近似误当成常量。
                         if (term != null) {
-                            returned = term.constant() == null
-                                    ? new JointValue(returned.sign(), Set.of(), false, term)
-                                    : integer(term.constant());
+                            returned = term.exactConstant() == null
+                                    ? new JointValue(returned.sign(), Set.of(), false, term, null, returned.range())
+                                    : integer(term.exactConstant());
                         }
                     }
                     out.locals.put(call.getResult().getIndex(), returned);
@@ -1173,12 +1323,172 @@ public final class MySolver {
 
         // 单步调度器：读取节点的最新输入，按 IR 类型选择返回、调用、分支、跳转或普通转移。
         // 每次只处理一个节点，后续计算都进入 worklist，避免递归扩张 Java 调用栈。
+        // 一条 switch 没有隐式 fall-through。逐条分派可行的 case，
+        // 精确值只走匹配项；无法排除 default 时也要传播到默认出口。
+        private void switchJoint(AnalysisNode node, SwitchStmt jump, JointState in) {
+            Var selector = jump.getVar();
+            var input = value(in, selector);
+            Integer exact = input.constant();
+            for (var option : jump.getCaseTargets()) {
+                int k = option.first();
+                if (exact != null && k != exact) continue;
+                if ((input.sign() & Num2Set(k)) == 0 || k < input.range().lo() || k > input.range().hi()) continue;
+                var selected = in.copy();
+                var narrowed = integer(k).narrowedFrom(input);
+                selected.locals.put(selector.getIndex(), narrowed);
+                refine_origin(selected, selector, narrowed);
+                propagate(node.context(), option.second().getIndex(), selected);
+                if (exact != null) return;
+            }
+            propagate(node.context(), jump.getDefaultTarget().getIndex(), in);
+        }
+
+        // 初始化一个类时，按父接口优先的顺序初始化声明了 default 方法的接口。
+        // 单独访问接口的静态成员时，则只触发实际声明该成员的接口。
+        private JointState initializeDefaults(AnalysisNode node, JointState state,
+                JClass type, Set<JClass> visited) {
+            for (var iface : type.getInterfaces()) {
+                if (!iface.isApplication() || !visited.add(iface)) continue;
+                state = initializeDefaults(node, state, iface, visited);
+                if (state == null) return null;
+                if (iface.getDeclaredMethods().stream().anyMatch(this::defaultMethod)) {
+                    state = initializeClass(node, state, iface);
+                    if (state == null) return null;
+                }
+            }
+            return state;
+        }
+
+        // 类初始化也是有副作用的过程调用。第一条主动使用指令等待 <clinit>
+        // 的出口堆，再执行原指令。父类先初始化，正在执行的初始化器不会重入。
+        private JointState initializeClass(AnalysisNode node, JointState state, JClass type) {
+            if (type == null || !type.isApplication() || state.initialized.contains(type)) return state;
+            // 先标记此类正在初始化，然后才执行父类和接口。父类若反过来
+            // 读取子类的字段，应当看到当时的值，不会提前调用子类的 <clinit>。
+            boolean maySkip = state.mayInitialize.contains(type);
+            state = state.copy();
+            state.initialized.add(type);
+            state.mayInitialize.add(type);
+            // 合流中已经初始化过的路径，必须保留触发这次使用之前的堆。
+            var skipped = maySkip ? state.copy() : null;
+            if (!type.isInterface()) {
+                state = initializeClass(node, state, type.getSuperClass());
+                if (state == null) return skipped;
+                state = initializeDefaults(node, state, type, new HashSet<>());
+                if (state == null) return skipped;
+            }
+            var init = type.getClinit();
+            if (init != null) {
+                var context = new MethodContext(init, List.of(), null);
+                var data = method(context);
+                data.callers.add(node);
+                var entry = state.copy();
+                entry.locals.clear();
+                entry.origins.clear();
+                propagate(context, 0, entry);
+                if (data.exit == null) return skipped;
+                state.applyEffects(data.exit);
+            }
+            if (skipped != null) state.merge(skipped);
+            return state;
+        }
+
+        private JointState beforeUse(AnalysisNode node, Stmt stmt, JointState in) {
+            if (node.stmtIndex() == 0 && node.context().method() == World.get().getMainMethod()) {
+                in = initializeClass(node, in, node.context().method().getDeclaringClass());
+                if (in == null) return null;
+            }
+            if (stmt instanceof New alloc && alloc.getRValue() instanceof NewInstance instance) {
+                return initializeClass(node, in, instance.getType().getJClass());
+            }
+            if (stmt instanceof Invoke call && call.isStatic()) {
+                // Child.f() 可能继承自 Parent。Java 只初始化真正声明该静态方法的类。
+                return initializeClass(node, in, call.getMethodRef().resolve().getDeclaringClass());
+            }
+            FieldAccess field = stmt instanceof LoadField load ? load.getFieldAccess()
+                    : stmt instanceof StoreField store ? store.getFieldAccess() : null;
+            if (field instanceof StaticFieldAccess) {
+                return initializeClass(node, in, field.getFieldRef().resolve().getDeclaringClass());
+            }
+            return in;
+        }
+
+        // java.util.Arrays.fill 的下标范围为 [from, to)，两个参数的版本覆盖全部。
+        // 一个抽象槽可能对应多个数组元素。只有覆盖整个槽且数组唯一才允许强写。
+        private void fillArray(Invoke call, JointState state) {
+            var exp = call.getInvokeExp();
+            var arrays = value(state, exp.getArg(0)).refs();
+            int last = exp.getArgCount() - 1;
+            var replacement = value(state, exp.getArg(last));
+            boolean full = last == 1;
+            var from = full ? IntRange.point(0) : value(state, exp.getArg(1)).range();
+            var to = full ? IntRange.point(Integer.MAX_VALUE) : value(state, exp.getArg(2)).range();
+            if (!full && (from.lo() >= to.hi() || exp.getArg(1).equals(exp.getArg(2)))) return;
+            for (var object : arrays) {
+                int length = heapLengths.getOrDefault(object, -1);
+                for (int slot = 0; slot < 2; slot++) {
+                    int end = slot == 0 ? 1 : length >= 0 ? length : Integer.MAX_VALUE;
+                    if (length == 0 || Math.max(slot, from.lo()) >= Math.min(end, to.hi())) continue;
+                    var cell = new HeapCell(object, null, slot);
+                    boolean all = full || (from.hi() <= slot && to.lo() >= end);
+                    boolean strong = all && arrays.size() == 1 && !state.repeated.contains(object);
+                    state.memory.put(cell, strong ? replacement : state.read(cell).join(replacement));
+                }
+            }
+        }
+
+        // 排序只能重新排列已有元素。其它未建模的外部调用可能直接写入传入的 int[]。
+        // 不能把调用前的精确数组内容无条件带到调用后，别名也要看到这些写入。
+        private void externalArrayEffects(Invoke call, JointState state) {
+            var ref = call.getMethodRef();
+            var exp = call.getInvokeExp();
+            boolean arrays = ref.getDeclaringClass().getName().equals("java.util.Arrays");
+            boolean reorder = arrays && (ref.getName().equals("sort") || ref.getName().equals("parallelSort"));
+            for (int i = 0; i < exp.getArgCount(); i++) {
+                for (int id : value(state, exp.getArg(i)).refs()) {
+                    if (!(heapTypes.get(id) instanceof ArrayType type)) continue;
+                    var first = new HeapCell(id, null, 0);
+                    var rest = new HeapCell(id, null, 1);
+                    JointValue newValue;
+                    if (reorder) {
+                        if (heapLengths.getOrDefault(id, -1) == 1) continue;
+                        newValue = state.read(first).join(state.read(rest));
+                    } else if (type.elementType() instanceof IntType) {
+                        newValue = new JointValue(7, Set.of(), false);
+                    } else {
+                        continue;
+                    }
+                    state.memory.put(first, newValue);
+                    state.memory.put(rest, newValue);
+                }
+            }
+        }
+
+        // 未建模的库函数可以正常返回任意整数。保留旧局部绑定或返回底都会漏掉分支。
+        private void externalReturn(AnalysisNode node, Invoke call, JointState in) {
+            var out = in.copy();
+            out.origins.clear();
+            var ref = call.getMethodRef();
+            if (call.isStatic() && ref.getDeclaringClass().getName().equals("java.util.Arrays")
+                    && ref.getName().equals("fill")) {
+                fillArray(call, out);
+            } else {
+                externalArrayEffects(call, out);
+            }
+            Var dest = call.getResult();
+            if (dest != null && !(dest.getType() instanceof ReferenceType)) {
+                out.locals.put(dest.getIndex(), new JointValue(7, Set.of(), false));
+            }
+            propagate(node.context(), node.stmtIndex() + 1, out);
+        }
+
         private void step_joint(AnalysisNode node) {
             // 第 1 步：节点由“方法上下文 + IR 下标”组成，先用上下文找方法，再用下标取实际语句。
             JointMethod data = method(node.context());
             Stmt stmt = data.ir.getStmt(node.stmtIndex());
             // 读取输入表里最新的合流结果；队列没有保存旧快照，排队期间收到的所有更新都能在本次用上。
-            JointState in = data.inputs.get(node.stmtIndex());
+            JointState in = beforeUse(node, stmt, data.inputs.get(node.stmtIndex()));
+            if (in == null) return;
             // 第 2 步：return 没有方法内的普通后继，只更新方法出口并通知调用者。
             if (stmt instanceof Return ret) {
                 return_joint(data, ret, in);
@@ -1202,6 +1512,8 @@ public final class MySolver {
                         propagate(node.context(), next, selected);
                     }
                 }
+            } else if (stmt instanceof SwitchStmt jump) {
+                switchJoint(node, jump, in);
             } else if (stmt instanceof Goto jump) {
                 // 第 5 步：goto 无条件跳转，只走 target；不能再额外走顺序下一条。
                 propagate(node.context(), jump.getTarget().getIndex(), in);
@@ -1291,15 +1603,16 @@ public final class MySolver {
 
         // 主循环：初始化 main，反复处理状态或返回依赖发生变化的节点；队列为空才汇总结果。
         private CourseResult solve(JMethod main) {
-            // 第 1 步：扫描 alloc 标记并给后面的 new 建立输出标签索引；这一步只建元数据，不执行任何待分析方法。
+            // 第 1 步：准备循环关系、函数摘要、循环头以及分配位置与标签的对应表。
             if (useGraph) {
                 loops = LoopHint.load(main.getIR(), graph);
                 contracts = FunctionContract.load();
             }
+            indexLoops(main.getIR());
             index_allocations();
             // 第 2 步：从 main 的第 0 条 IR 开始。List.of() 是空调用历史，因为 main 没有 caller。
-            // new JointState() 表示已经可达、但暂时没有局部值和对象的入口，不表示整个 main 不可达。
-            propagate(new MethodContext(main, List.of(), null), 0, new JointState());
+            // 建立入口数组和元素的抽象对象，长度由 args.length 的读取单独建模。
+            propagate(new MethodContext(main, List.of(), null), 0, entryState(main.getIR()));
             // 第 3 步：反复取出需要重算的节点。输入合流、分支回边、被调出口变化都可能产生新任务。
             // 分析的是有限抽象状态的变化，不是按实际输入运行程序；递归程序也由这一个队列推进。
             while (!worklist.isEmpty()) {
@@ -1317,11 +1630,9 @@ public final class MySolver {
         }
     }
 
-    // CourseAnalysis 调用的唯一公开入口；纯整数程序也使用 JointState，堆分量通常为空。
+    // CourseAnalysis 调用的唯一公开入口，所有程序均使用 JointState。
     public CourseResult solve() {
-        // 第 1 步：建立方法解析辅助器，用于静态调用解析和沿继承关系查找实例方法。
-        var hierarchy = new CallResolver();
-        // 第 2 步：创建统一分析引擎，把 Tai-e 提供的 main 交给它；返回的 CourseResult 再由 CourseAnalysis 写到输出文件。
-        return new CombinedAnalysis(hierarchy).solve(World.get().getMainMethod());
+        // 从 Tai-e 给出的 main 方法开始联合分析。
+        return new CombinedAnalysis().solve(World.get().getMainMethod());
     }
 }

@@ -11,7 +11,7 @@ SUITE = ROOT / "experiments/contracts/a2"
 
 
 class ContractTests(unittest.TestCase):
-    def analyze(self, name, replace=(), profile="a2", fallback=None):
+    def analyze(self, name, replace=(), profile="a2", fallback=None, infer=False, *, overflow=False):
         source = SUITE / (name + ".java")
         with tempfile.TemporaryDirectory() as tmp:
             case = Path(tmp) / profile / source.name
@@ -23,9 +23,11 @@ class ContractTests(unittest.TestCase):
             case.write_text(text, encoding="utf-8")
             case.with_suffix(".out").write_bytes(source.with_suffix(".out").read_bytes())
             report = Path(tmp) / "result.json"
-            run = subprocess.run([sys.executable, str(ROOT / "tools/compare.py"), "--polynomial", "on", "--case", str(case),
-                                  "--contracts", "--report", str(report)],
-                                 capture_output=True, text=True, timeout=120)
+            cmd = [sys.executable, str(ROOT / "tools/compare.py"), "--polynomial", "on", "--case", str(case),
+                   "--infer-contracts" if infer else "--contracts", "--report", str(report)]
+            if overflow:
+                cmd.append("--overflow")
+            run = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
             self.assertTrue(report.exists(), run.stdout + run.stderr)
             data = json.loads(report.read_text(encoding="utf-8"))
             key = profile + "-" + name
@@ -93,6 +95,103 @@ class ContractTests(unittest.TestCase):
         self.assertIn("add UNKNOWN call add | require n + acc == 0", msg)
         self.assertIn("goal", msg)
 
+    def test_unproved_call_is_a_fresh_local(self):
+        # Each unproved invocation has its own value. Reading a value twice
+        # preserves identity. An unrelated failed call must not mask the goal.
+        extra = """    //@ ensures result == 3
+    static int parent(int x, int y) {
+        int z = twice(x, y);
+        return z - z + 3;
+    }
+    //@ ensures result == 0
+    static int separate(int x, int y) {
+        return twice(x, y) - twice(y, x + 1);
+    }
+    //@ ensures result == 3
+    static int wrong(int x, int y) {
+        int z = twice(x, y);
+        return z - z + 2;
+    }
+    //@ ensures result == 0
+    static int direct(int x, int y) {
+        int z = twice(x, y);
+        if (x == 0) return z;
+        return 0;
+    }
+
+"""
+        main = "    public static void main"
+        msg, _ = self.analyze("Guarded", [(main, extra + main)], fallback=False)
+        self.assertIn("parent VERIFIED", msg)
+        self.assertIn("separate UNKNOWN return", msg)
+        self.assertIn("wrong UNKNOWN return", msg)
+        self.assertIn("goal 2 == 3", msg)
+        self.assertIn("direct UNKNOWN call twice | requires x == y", msg)
+
+    def test_unused_contract_is_not_a_dependency(self):
+        extra = """    //@ ensures result == 3
+    static int parent(int x, int y) {
+        int z = twice(x, y);
+        return z - z + 3;
+    }
+
+"""
+        main = "    public static void main"
+        msg, _ = self.analyze("Guarded", [
+            ("result == 2 * x", "result == 3 * x"), (main, extra + main)
+        ])
+        self.assertIn("twice UNKNOWN return", msg)
+        self.assertIn("parent VERIFIED", msg)
+
+    def test_infer_without_usable_callee_summary_or_recursive_base(self):
+        extra = """    static int parent(int x, int y) {
+        int z = twice(x, y);
+        return z - z + 3;
+    }
+    static int spin(int x) {
+        spin(x);
+        return 0;
+    }
+    static int withBase(int x) {
+        if (x == 0) return 0;
+        withBase(x - 1);
+        return 0;
+    }
+
+"""
+        main = "    public static void main"
+        msg, _ = self.analyze("Guarded", [(main, extra + main)], fallback=False, infer=True)
+        self.assertIn("twice INFERRED requires x == y", msg)
+        self.assertIn("parent INFERRED result == 3", msg)
+        self.assertIn("spin UNKNOWN", msg)
+        self.assertIn("withBase INFERRED result == 0", msg)
+
+    def test_constant_difference_and_partial_correctness(self):
+        # The difference is constant even when addition wraps. Ordering may
+        # change at MAX_VALUE. Handwritten contracts only describe normal returns.
+        extra = """    //@ ensures result == 0
+    static int delta(int x) {
+        if (x == x + 1) return 1;
+        return 0;
+    }
+    //@ ensures result == 1
+    static int order(int x) {
+        if (x + 1 > x) return 1;
+        return 0;
+    }
+    //@ ensures result == 0
+    static int spin(int x) {
+        spin(x);
+        return 0;
+    }
+
+"""
+        main = "    public static void main"
+        msg, _ = self.analyze("Guarded", [(main, extra + main)], fallback=False, overflow=True)
+        self.assertIn("delta VERIFIED", msg)
+        self.assertIn("order UNKNOWN", msg)
+        self.assertIn("spin VERIFIED", msg)
+
     def test_shifted_equality(self):
         msg, rows = self.analyze("Guarded", [
             ("x == y", "x + 2 == 0"), ("2 * x", "-4"),
@@ -116,8 +215,13 @@ class ContractTests(unittest.TestCase):
                 msg, _ = self.analyze("Guarded", [("x == y", "x " + op + " 0")])
                 self.assertIn("UNKNOWN requires expects an equality", msg)
 
-    def test_no_cancellation_by_two(self):
-        msg, _ = self.analyze("Guarded", [("x == y", "2 * x == 2 * y")])
+    def test_cancellation_by_two_depends_on_overflow(self):
+        # Without wraparound the two arguments must agree. With wraparound,
+        # x = MIN_VALUE and y = 0 meet the premise but trigger the return of 42.
+        premise = [("x == y", "2 * x == 2 * y")]
+        msg, _ = self.analyze("Guarded", premise, fallback=False)
+        self.assertIn("twice VERIFIED", msg)
+        msg, _ = self.analyze("Guarded", premise, overflow=True)
         self.assertIn("twice UNKNOWN return", msg)
 
     def test_equality_is_path_local(self):

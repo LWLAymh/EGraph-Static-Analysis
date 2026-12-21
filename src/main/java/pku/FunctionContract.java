@@ -79,6 +79,13 @@ record FunctionContract(JMethod method, List<Requirement> requires, Expr result)
         return new FunctionContract(method, List.copyOf(requires), result);
     }
 
+    // 调用方可以对未证出的前提保守降级。解析错误、预算耗尽等其他失败仍交给验证器处理。
+    static final class UnprovedRequirement extends IllegalArgumentException {
+        UnprovedRequirement(String message) {
+            super(message);
+        }
+    }
+
     // 同一份声明既可用于证明函数体里的调用，也可在主分析中实例化。
     // 每次先检查所有前置条件。没有证明的前置条件绝不能拿来缩小实参。
     Id instantiate(IntEGraph graph, Function<Var, Id> actual) {
@@ -86,7 +93,7 @@ record FunctionContract(JMethod method, List<Requirement> requires, Expr result)
             Id left = r.left.eval(graph, actual);
             Id right = r.right.eval(graph, actual);
             if (!IntEGraph.same(left, right)) {
-                throw new IllegalArgumentException("call " + method.getName() + " | " + r.text
+                throw new UnprovedRequirement("call " + method.getName() + " | " + r.text
                         + " | goal " + graph.explainEquality(left, right));
             }
         }

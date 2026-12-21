@@ -16,7 +16,7 @@ public class AlgebraGuards {
         if (a == 2) x = a + a;
         else x = a;
         Benchmark.testSign(4, x - 2 * a);
-        // Coefficient arithmetic wraps modulo 2^32.
+        // This equals 2^32 * a over integers, or zero with --overflow.
         Benchmark.testSign(5, (a * 2147483647 + a) - a * (-2147483648));
         if (a != 0) {
             int n = a + 5;
