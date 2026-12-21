@@ -76,7 +76,7 @@ The manual run supplies a [loop invariant](docs/examples/Compose.inv) and a [fun
 python tools/compare.py --case experiments/inference/a2/Compose.java --polynomial on --loops verify --hints docs/examples/Compose.inv --contracts --spec docs/examples/Compose.spec
 ```
 
-In both runs, `before failed expected bounds` refers to the baseline. Check `failed_after: 0` and the three zeros in the After column to confirm the proof succeeded.
+Both commands enable the e-graph and polynomial optimization in **Before** and **After**. **Before** uses no loop invariants or function contracts, so `before failed expected bounds` is expected for `Compose`. **After** either infers these facts or verifies the supplied annotations. Both commands should report three zeros in **After** and `failed_after: 0`.
 
 **Loops.** Each candidate gets a fresh e-graph. The verifier checks every entry path, then assumes only that candidate and checks every path back to the header, including `continue`. A `break` keeps its own exit state.
 

@@ -211,6 +211,10 @@ def run_case(item, work, options):
 
 
 def compare(items, options, artifact):
+    if not items:
+        raise SystemExit("No programs found for selected suites")
+    if len({item[1]["id"] for item in items}) != len(items):
+        raise SystemExit("Duplicate program IDs across selected suites")
     report = options.report
     if options.polynomial == "compare":
         print("Before = pure E-graph | After = E-graph with polynomial optimization")
@@ -320,10 +324,6 @@ def main():
     import judge_analysis as judge
     paths = case_paths(args)
     items = [load_case(p, args.overflow) for p in paths]
-    if not items:
-        parser.error("No programs found for selected suites")
-    if len({item[1]["id"] for item in items}) != len(items):
-        parser.error("Duplicate program IDs across selected suites")
     return compare(items, args, artifact)
 
 

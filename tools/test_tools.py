@@ -112,6 +112,15 @@ class ToolTests(unittest.TestCase):
         lines = ["[info] " + saturation, "unrelated output", graph, "warning: " + saturation]
         self.assertEqual(compare.limit_messages(lines), [saturation, graph, saturation])
 
+    def test_empty_suite_exits_with_message(self):
+        with self.assertRaisesRegex(SystemExit, "No programs found for selected suites"):
+            compare.compare([], compare.parse_args([]), {})
+
+    def test_duplicate_program_ids_exit_with_message(self):
+        items = [(None, {"id": "a1-Example"}, [], {}, {}) for _ in range(2)]
+        with self.assertRaisesRegex(SystemExit, "Duplicate program IDs across selected suites"):
+            compare.compare(items, compare.parse_args([]), {})
+
     def test_combined_suites_include_both_directories(self):
         for loops in ("infer", "verify", "assume"):
             for contracts in (True, False):

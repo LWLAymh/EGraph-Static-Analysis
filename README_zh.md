@@ -76,7 +76,7 @@ python tools/compare.py --polynomial on --loops infer --infer-contracts --case e
 python tools/compare.py --case experiments/inference/a2/Compose.java --polynomial on --loops verify --hints docs/examples/Compose.inv --contracts --spec docs/examples/Compose.spec
 ```
 
-这两次运行中，`before failed expected bounds` 表示基线没有满足参考答案。可以查看 `failed_after: 0` 和 After 列中的三个 `0`，确认启用扩展后的结果。
+这两条命令的 **Before** 和 **After** 都开启了 E-graph 和多项式优化。**Before** 尚未使用循环不变量和函数契约，因此运行 `Compose` 时会提示 `before failed expected bounds`。**After** 在第一条命令中自动推导这些等式，在第二条命令中验证手写标注。两次运行的 **After** 列都应得到三个 `0`，并显示 `failed_after: 0`。
 
 **循环不变量**。每个候选都使用一张独立的 E-graph。先检查到达循环头的各条入口路径，再只假设当前候选成立，检查包括 `continue` 在内的每一条回边。`break` 路径保留退出时的实际状态。
 
